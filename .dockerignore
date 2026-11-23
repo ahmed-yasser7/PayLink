@@ -1,0 +1,33 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Dependencies (install these inside the container instead)
+node_modules
+__pycache__
+vendor
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Build artifacts & logs
+dist
+build
+*.log
+npm-debug.log*
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode
+.idea
+
+# Docker & documentation
+Dockerfile*
+docker-compose*
+.dockerignore
+README.md
