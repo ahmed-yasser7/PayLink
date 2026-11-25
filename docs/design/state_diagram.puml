@@ -1,0 +1,71 @@
+@startuml PayLink_Payment_State_Machine
+title PayLink - Payment State Machine
+
+skinparam shadowing false
+skinparam ArrowThickness 1.5
+skinparam defaultTextAlignment center
+skinparam state {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5597
+  ArrowColor #333333
+}
+skinparam StateBackgroundColor<<final>> #E8F5E9
+skinparam StateBackgroundColor<<error>> #FDECEA
+skinparam StateBackgroundColor<<wait>> #FFF8E1
+skinparam nodesep 80
+skinparam ranksep 70
+skinparam maxMessageSize 140
+
+legend top left
+  **Assumptions**
+  A1. Initiated is the first state, created after the customer confirms bill + fee.
+  A2. "Fraud checks" = account not blocked, daily limit (5,000 basic / 30,000 verified),
+      single payment 5 to 10,000 EGP, velocity rule (max 5 payments per 60 s).
+  A3. FundsHeld means bill + fee are moved from available balance to held balance.
+  A4. Completed, Rejected and Refunded are final states. Failed is not final
+      because the hold must still be released to the wallet.
+  A5. While Unknown, the money stays held. Retries run after 1, 5 and 15 minutes,
+      then the payment waits for the night settlement file.
+  A6. Fee income and agent commission (40% of fee) are posted only on entering Completed.
+  A7. A rejected payment never held money, so it needs no refund.
+endlegend
+
+[*] --> Initiated : customer confirms payment
+
+state "Initiated" as Initiated
+state "FundsHeld" as FundsHeld
+state "SentToBiller" as SentToBiller
+state "Unknown" as Unknown <<wait>>
+state "Completed" as Completed <<final>>
+state "Rejected" as Rejected <<error>>
+state "Failed" as Failed <<error>>
+state "Refunded" as Refunded <<final>>
+
+Initiated : entry / generate unique reference
+FundsHeld : entry / available - total,\nheld + total
+SentToBiller : entry / start 10 s timer
+Unknown : do / re-query biller after\n1, 5 and 15 min (max 3)\nthen wait for settlement file
+Completed : entry / capture hold,\ncredit fee income,\ncredit agent commission (if any)
+Rejected : entry / notify customer\nwith reason
+Failed : entry / notify customer
+Refunded : entry / hold released,\nnotify customer
+
+Initiated --> FundsHeld : fraud checks pass AND\nwallet has enough funds
+Initiated --> Rejected : fraud check fails OR\nfunds insufficient
+
+FundsHeld --> SentToBiller : request sent to biller
+
+SentToBiller --> Completed : biller confirms
+SentToBiller --> Failed : biller refuses
+SentToBiller --> Unknown : no answer within\n10 s timeout
+
+Unknown --> Completed : biller later confirms\n(callback, retry or\nsettlement file)
+Unknown --> Failed : biller later refuses OR\nreconciliation finds no payment
+
+Failed --> Refunded : hold released\nto the wallet
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+@enduml

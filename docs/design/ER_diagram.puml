@@ -1,0 +1,321 @@
+@startuml PayLink_ER
+hide circle
+skinparam linetype ortho
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 60
+skinparam ranksep 80
+
+entity "user_account" as user_account {
+  * user_id : BIGINT <<PK>>
+  --
+  role : VARCHAR
+  full_name : VARCHAR
+  phone : VARCHAR <<UQ>>
+  email : VARCHAR
+  password_hash : VARCHAR
+  status : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "customer_profile" as customer_profile {
+  * user_id : BIGINT <<PK, FK>>
+  --
+  verification_level : VARCHAR
+  national_id_hash : VARCHAR
+  verified_at : TIMESTAMP
+}
+
+entity "agent_profile" as agent_profile {
+  * user_id : BIGINT <<PK, FK>>
+  --
+  agent_code : VARCHAR <<UQ>>
+  commission_rate : DECIMAL
+  status : VARCHAR
+}
+
+entity "limit_policy" as limit_policy {
+  * policy_id : BIGINT <<PK>>
+  --
+  verification_level : VARCHAR <<UQ>>
+  daily_limit : DECIMAL
+  min_payment : DECIMAL
+  max_payment : DECIMAL
+}
+
+entity "wallet" as wallet {
+  * wallet_id : BIGINT <<PK>>
+  --
+  owner_user_id : BIGINT <<FK>>
+  owner_type : VARCHAR
+  available_balance : DECIMAL
+  held_balance : DECIMAL
+  version : INT
+}
+
+entity "ledger_entry" as ledger_entry {
+  * entry_id : BIGINT <<PK>>
+  --
+  wallet_id : BIGINT <<FK>>
+  payment_id : BIGINT <<FK>>
+  top_up_id : BIGINT <<FK>>
+  refund_id : BIGINT <<FK>>
+  direction : VARCHAR
+  balance_bucket : VARCHAR
+  entry_type : VARCHAR
+  amount : DECIMAL
+  balance_after : DECIMAL
+  created_by : BIGINT
+  reason : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "top_up" as top_up {
+  * top_up_id : BIGINT <<PK>>
+  --
+  wallet_id : BIGINT <<FK>>
+  agent_id : BIGINT <<FK>>
+  method : VARCHAR
+  amount : DECIMAL
+  status : VARCHAR
+  idempotency_key : VARCHAR
+  external_ref : VARCHAR
+}
+
+entity "biller" as biller {
+  * biller_id : BIGINT <<PK>>
+  --
+  code : VARCHAR <<UQ>>
+  name : VARCHAR
+  integration_type : VARCHAR
+  timeout_seconds : INT
+  is_active : BOOLEAN
+}
+
+entity "service" as service {
+  * service_id : BIGINT <<PK>>
+  --
+  biller_id : BIGINT <<FK>>
+  name : VARCHAR
+  category : VARCHAR
+  is_active : BOOLEAN
+}
+
+entity "service_input_field" as service_input_field {
+  * field_id : BIGINT <<PK>>
+  --
+  service_id : BIGINT <<FK>>
+  field_key : VARCHAR
+  label : VARCHAR
+  data_type : VARCHAR
+  is_required : BOOLEAN
+  validation_regex : VARCHAR
+  sort_order : INT
+}
+
+entity "fee_rule" as fee_rule {
+  * fee_rule_id : BIGINT <<PK>>
+  --
+  service_id : BIGINT <<FK>>
+  fee_type : VARCHAR
+  fixed_amount : DECIMAL
+  percent_rate : DECIMAL
+  min_fee : DECIMAL
+  valid_from : DATE
+  valid_to : DATE
+}
+
+entity "fee_tier" as fee_tier {
+  * tier_id : BIGINT <<PK>>
+  --
+  fee_rule_id : BIGINT <<FK>>
+  upper_bound : DECIMAL
+  fee_amount : DECIMAL
+}
+
+entity "promotion" as promotion {
+  * promotion_id : BIGINT <<PK>>
+  --
+  biller_id : BIGINT <<FK>>
+  created_by : BIGINT <<FK>>
+  start_date : DATE
+  end_date : DATE
+  is_active : BOOLEAN
+}
+
+entity "bill_inquiry" as bill_inquiry {
+  * inquiry_id : BIGINT <<PK>>
+  --
+  customer_id : BIGINT <<FK>>
+  service_id : BIGINT <<FK>>
+  input_values : JSON
+  bill_amount : DECIMAL
+  fee_amount : DECIMAL
+  total_amount : DECIMAL
+  biller_ref : VARCHAR
+  expires_at : TIMESTAMP
+  status : VARCHAR
+}
+
+entity "payment" as payment {
+  * payment_id : BIGINT <<PK>>
+  --
+  customer_id : BIGINT <<FK>>
+  service_id : BIGINT <<FK>>
+  inquiry_id : BIGINT <<FK>>
+  agent_id : BIGINT <<FK>>
+  initiated_by_user_id : BIGINT <<FK>>
+  reference_no : VARCHAR <<UQ>>
+  idempotency_key : VARCHAR
+  request_hash : VARCHAR
+  amount : DECIMAL
+  fee_amount : DECIMAL
+  total_amount : DECIMAL
+  status : VARCHAR
+  biller_txn_ref : VARCHAR
+  failure_reason : VARCHAR
+  created_at : TIMESTAMP
+  updated_at : TIMESTAMP
+}
+
+entity "payment_status_history" as payment_status_history {
+  * history_id : BIGINT <<PK>>
+  --
+  payment_id : BIGINT <<FK>>
+  from_status : VARCHAR
+  to_status : VARCHAR
+  changed_by : BIGINT
+  reason : VARCHAR
+  changed_at : TIMESTAMP
+}
+
+entity "biller_callback" as biller_callback {
+  * callback_id : BIGINT <<PK>>
+  --
+  biller_id : BIGINT <<FK>>
+  payment_id : BIGINT <<FK>>
+  external_event_id : VARCHAR
+  payload : JSON
+  received_at : TIMESTAMP
+  processed : BOOLEAN
+}
+
+entity "biller_query_attempt" as biller_query_attempt {
+  * attempt_id : BIGINT <<PK>>
+  --
+  payment_id : BIGINT <<FK>>
+  attempt_no : INT
+  scheduled_at : TIMESTAMP
+  executed_at : TIMESTAMP
+  result : VARCHAR
+}
+
+entity "account_block" as account_block {
+  * block_id : BIGINT <<PK>>
+  --
+  user_id : BIGINT <<FK>>
+  created_by : BIGINT <<FK>>
+  reason : VARCHAR
+  blocked_from : TIMESTAMP
+  blocked_until : TIMESTAMP
+  is_active : BOOLEAN
+}
+
+entity "refund_request" as refund_request {
+  * refund_id : BIGINT <<PK>>
+  --
+  payment_id : BIGINT <<FK>>
+  requested_by : BIGINT <<FK>>
+  reviewed_by : BIGINT <<FK>>
+  status : VARCHAR
+  reason : VARCHAR
+  created_at : TIMESTAMP
+  decided_at : TIMESTAMP
+}
+
+entity "notification" as notification {
+  * notification_id : BIGINT <<PK>>
+  --
+  user_id : BIGINT <<FK>>
+  payment_id : BIGINT <<FK>>
+  channel : VARCHAR
+  status : VARCHAR
+  retry_count : INT
+  last_error : VARCHAR
+}
+
+entity "audit_log" as audit_log {
+  * audit_id : BIGINT <<PK>>
+  --
+  actor_user_id : BIGINT <<FK>>
+  action : VARCHAR
+  entity_type : VARCHAR
+  entity_id : BIGINT
+  old_value : JSON
+  new_value : JSON
+  reason : VARCHAR
+  created_at : TIMESTAMP
+}
+
+entity "settlement_file" as settlement_file {
+  * file_id : BIGINT <<PK>>
+  --
+  biller_id : BIGINT <<FK>>
+  file_name : VARCHAR
+  received_at : TIMESTAMP
+}
+
+entity "reconciliation_item" as reconciliation_item {
+  * item_id : BIGINT <<PK>>
+  --
+  file_id : BIGINT <<FK>>
+  payment_id : BIGINT <<FK>>
+  settled_amount : DECIMAL
+  match_status : VARCHAR
+}
+
+' ---------- Users and wallets ----------
+user_account ||--o| customer_profile : "is a"
+user_account ||--o| agent_profile : "is a"
+user_account ||--o| wallet : "owns"
+limit_policy ||--o{ customer_profile : "applies to level"
+wallet ||--o{ ledger_entry : "records"
+wallet ||--o{ top_up : "receives"
+agent_profile |o--o{ top_up : "collects cash"
+
+' ---------- Catalog and fees ----------
+biller ||--o{ service : "offers"
+service ||--o{ service_input_field : "requires"
+service ||--o{ fee_rule : "priced by"
+fee_rule ||--o{ fee_tier : "has"
+biller ||--o{ promotion : "has"
+user_account ||--o{ promotion : "creates"
+
+' ---------- Inquiry and payment ----------
+customer_profile ||--o{ bill_inquiry : "runs"
+service ||--o{ bill_inquiry : "for"
+bill_inquiry |o--o| payment : "leads to"
+customer_profile ||--o{ payment : "pays"
+service ||--o{ payment : "of"
+agent_profile |o--o{ payment : "assists"
+user_account ||--o{ payment : "initiates"
+payment ||--o{ payment_status_history : "transitions"
+payment ||--o{ ledger_entry : "creates"
+payment ||--o{ biller_query_attempt : "re-queried by"
+payment ||--o{ refund_request : "refunded by"
+payment ||--o{ notification : "triggers"
+
+' ---------- Callbacks ----------
+biller ||--o{ biller_callback : "sends"
+payment |o--o{ biller_callback : "updated by"
+
+' ---------- Support, audit, reconciliation ----------
+user_account ||--o{ account_block : "blocked by"
+user_account ||--o{ notification : "receives"
+user_account ||--o{ audit_log : "acts in"
+user_account ||--o{ refund_request : "requests"
+biller ||--o{ settlement_file : "provides"
+settlement_file ||--o{ reconciliation_item : "contains"
+payment |o--o{ reconciliation_item : "matched to"
+
+@enduml

@@ -1,0 +1,141 @@
+@startuml PayLink_UseCases
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam nodesep 50
+skinparam ranksep 90
+skinparam ArrowFontSize 11
+skinparam ArrowThickness 1
+skinparam usecase {
+  BackgroundColor #F7FAFF
+  BorderColor #2F5D9B
+  FontSize 12
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #2F5D9B
+}
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+}
+
+' ---------- ACTORS (all on the left) ----------
+actor "Customer" as Customer
+actor "Payment Agent" as Agent
+actor "Administrator" as Admin
+actor "Support Employee" as Support
+actor "Finance / Auditor" as Finance
+actor "Biller\n(ElectroCo, AquaCo,\nTopUpNet)" as Biller
+actor "PayLink Engineering\nTeam" as Eng
+actor "Scheduler\n(System Timer)" as Timer
+
+rectangle "PayLink Bill Payment Backend" {
+
+  ' ---------- Customer account and wallet ----------
+  usecase "Register account\n(US-01)" as UC01
+  usecase "Upgrade verification\n(US-02)" as UC02
+  usecase "View wallet and history\n(US-03)" as UC03
+  usecase "Top up wallet\n(US-04)" as UC04
+
+  ' ---------- Catalog ----------
+  usecase "Manage billers & services\n(US-06)" as UC06
+  usecase "View billers and\nrequired inputs (US-07)" as UC07
+  usecase "Integrate biller\n(US-15)" as UC15
+
+  ' ---------- Payment ----------
+  usecase "Inquire and see total\n(US-08)" as UC08
+  usecase "Calculate service fee\n(US-16)" as UC16
+  usecase "Pay from wallet\n(US-09)" as UC09
+  usecase "Retry request with\nidempotency key (US-10)" as UC10
+  usecase "Enforce payment\nlife cycle (US-11)" as UC11
+  usecase "Hold and release funds\n(US-12)" as UC12
+  usecase "Handle unanswered\npayment (US-13)" as UC13
+  usecase "Accept asynchronous\ncallbacks (US-14)" as UC14
+  usecase "Pay through agent and\nrecord commission (US-17)" as UC17
+
+  ' ---------- Fraud / limits ----------
+  usecase "Run pre-payment\nchecks" as UCCHK
+  usecase "Enforce payment limits\n(US-18)" as UC18
+  usecase "Enforce velocity rule\n(US-19)" as UC19
+
+  ' ---------- Support ----------
+  usecase "Search payment history\n(US-20)" as UC20
+  usecase "Block and unblock\naccounts (US-21)" as UC21
+  usecase "Request refund\n(US-27)" as UC27
+  usecase "Review refund request\n(US-27)" as UC27R
+
+  ' ---------- Notifications ----------
+  usecase "Receive payment result\n(US-22)" as UC22
+  usecase "Retry failed\nnotifications (US-23)" as UC23
+
+  ' ---------- Admin / finance ----------
+  usecase "Update fees & limits\nwithout redeployment (US-24)" as UC24
+  usecase "Record balance changes\nin ledger (US-05)" as UC05
+  usecase "Audit money movements\nand admin actions (US-25)" as UC25
+  usecase "Reconcile biller\nsettlement file (US-26)" as UC26
+  usecase "View daily operational\ntotals (US-28)" as UC28
+}
+
+' ---------- ACTOR ASSOCIATIONS (actor -> use case, always left to right) ----------
+Customer --> UC01
+Customer --> UC02
+Customer --> UC03
+Customer --> UC04
+Customer --> UC07
+Customer --> UC08
+Customer --> UC09
+Customer --> UC22
+Customer --> UC27
+
+Agent --> UC17
+Agent --> UC04
+
+Admin --> UC06
+Admin --> UC24
+Admin --> UC28
+
+Support --> UC20
+Support --> UC21
+Support --> UC27R
+Support --> UC02
+
+Finance --> UC05
+Finance --> UC25
+Finance --> UC26
+
+Biller --> UC15
+Biller --> UC14
+
+Eng --> UC15
+
+Timer --> UC13
+Timer --> UC23
+
+' ---------- INCLUDE / EXTEND (label sits on its own arrow) ----------
+UC08 ..> UC15 : <<include>>
+UC08 ..> UC16 : <<include>>
+
+UC09 ..> UCCHK : <<include>>
+UC09 ..> UC11 : <<include>>
+UC09 ..> UC12 : <<include>>
+UC09 ..> UC15 : <<include>>
+UC09 ..> UC22 : <<include>>
+
+UCCHK ..> UC18 : <<include>>
+UCCHK ..> UC19 : <<include>>
+
+UC10 ..> UC09 : <<extend>>
+UC13 ..> UC09 : <<extend>>
+UC14 ..> UC09 : <<extend>>
+UC17 ..> UC09 : <<extend>>
+
+UC23 ..> UC22 : <<extend>>
+
+UC04 ..> UC05 : <<include>>
+UC12 ..> UC05 : <<include>>
+UC05 ..> UC25 : <<include>>
+UC06 ..> UC25 : <<include>>
+UC24 ..> UC25 : <<include>>
+
+@enduml

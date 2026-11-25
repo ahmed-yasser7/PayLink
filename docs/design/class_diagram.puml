@@ -1,0 +1,332 @@
+@startuml PayLink_Hexagonal_Class_Diagram
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+hide empty members
+
+title PayLink Phase 1 - Hexagonal Modular Monolith Class Diagram
+
+package "Identity, Account & Risk Module" {
+  class UserAccount <<AggregateRoot>> {
+    +accountId : UUID
+    +verificationLevel : VerificationLevel
+    +dailyLimitEgp : Decimal
+    +isBlocked : Boolean
+    +blockReason : String
+    +upgradeVerification() : void
+    +block(reason : String) : void
+    +unblock() : void
+  }
+
+  class PaymentAgent {
+    +agentId : UUID
+    +accountId : UUID
+    +commissionRate : Decimal
+  }
+
+  abstract class PaymentValidationHandler <<Handler>> {
+    -next : PaymentValidationHandler
+    +setNext(handler : PaymentValidationHandler) : PaymentValidationHandler
+    +validate(ctx : ValidationContext) : ValidationResult
+    #doValidate(ctx : ValidationContext) : ValidationResult
+  }
+
+  class ServiceActiveHandler <<Handler>>
+  class AmountRangeHandler <<Handler>>
+  class DailyLimitHandler <<Handler>>
+  class AccountBlockHandler <<Handler>>
+  class VelocityRuleHandler <<Handler>>
+}
+
+package "Wallet & Ledger Module" {
+  class Wallet <<AggregateRoot>> {
+    +walletId : UUID
+    +ownerAccountId : UUID
+    +availableBalance : Decimal
+    +heldBalance : Decimal
+    +currency : String
+    +holdFunds(amount : Decimal, ref : String) : LedgerEntry
+    +settleHold(amount : Decimal, ref : String) : LedgerEntry
+    +releaseHold(amount : Decimal, ref : String) : LedgerEntry
+    +credit(amount : Decimal, type : LedgerEntryType, ref : String) : LedgerEntry
+  }
+
+  class LedgerEntry {
+    +entryId : UUID
+    +walletId : UUID
+    +entryType : LedgerEntryType
+    +amount : Decimal
+    +referenceId : String
+    +createdAt : Instant
+  }
+
+  class LedgerEntryFactory <<Factory>> {
+    +createEntry(walletId : UUID, type : LedgerEntryType, amount : Decimal, ref : String, ts : Instant) : LedgerEntry
+  }
+}
+
+package "Catalog & Pricing Module" {
+  class Biller <<AggregateRoot>> {
+    +billerId : UUID
+    +code : String
+    +protocolType : BillerProtocol
+    +isActive : Boolean
+    +enable() : void
+    +disable() : void
+  }
+
+  class BillService {
+    +serviceId : UUID
+    +billerId : UUID
+    +serviceType : ServiceType
+    +requiredInputs : List<String>
+    +isActive : Boolean
+  }
+
+  class Promotion {
+    +promotionId : UUID
+    +billerId : UUID
+    +startsAt : Instant
+    +endsAt : Instant
+    +active : Boolean
+    +isActiveAt(ts : Instant) : Boolean
+  }
+
+  interface FeeCalculationStrategy <<Strategy>> {
+    +calculateFee(ctx : PricingContext) : Decimal
+  }
+
+  class FlatFeeStrategy <<Strategy>>
+  class PercentageMinFeeStrategy <<Strategy>>
+  class TieredInternetFeeStrategy <<Strategy>>
+  class PromotionalZeroFeeStrategy <<Strategy>>
+
+  class PricingStrategyFactory <<Factory>> {
+    +resolveStrategy(service : BillService, promotion : Promotion, ts : Instant) : FeeCalculationStrategy
+  }
+}
+
+package "Payment & Refund Module" {
+  class Payment <<AggregateRoot>> {
+    +paymentId : UUID
+    +reference : String
+    +idempotencyKey : String
+    +customerAccountId : UUID
+    +agentAccountId : UUID
+    +serviceId : UUID
+    +billAmount : Decimal
+    +feeAmount : Decimal
+    +totalAmount : Decimal
+    +commissionAmount : Decimal
+    +state : PaymentState
+    +submit() : void
+    +applyBillerSuccess() : void
+    +applyBillerRefusal(reason : String) : void
+    +markUnknown() : void
+    +applyAsyncCallback(success : Boolean, callbackId : String) : void
+    +markRefunded() : void
+  }
+
+  class PaymentStatusHistory {
+    +historyId : UUID
+    +paymentId : UUID
+    +fromState : String
+    +toState : String
+    +reason : String
+    +occurredAt : Instant
+  }
+
+  interface PaymentState <<State>> {
+    +onSubmit(payment : Payment) : void
+    +onSuccess(payment : Payment) : void
+    +onRefusal(payment : Payment, reason : String) : void
+    +onTimeout(payment : Payment) : void
+    +onAsyncCallback(payment : Payment, success : Boolean) : void
+    +onRefund(payment : Payment) : void
+  }
+
+  class FundsHeldState <<State>>
+  class SentToBillerState <<State>>
+  class CompletedState <<State>>
+  class FailedState <<State>>
+  class UnknownState <<State>>
+  class RefundedState <<State>>
+
+  interface PaymentCommand <<Command>> {
+    +commandId : UUID
+    +actorId : UUID
+    +idempotencyKey : String
+    +reason : String
+    +executedAt : Instant
+    +execute() : CommandResult
+  }
+
+  class PayBillCommand <<Command>>
+  class TopUpCommand <<Command>>
+  class ApproveRefundCommand <<Command>>
+  class UpdateConfigCommand <<Command>>
+
+  class RefundRequest {
+    +refundId : UUID
+    +paymentId : UUID
+    +requestedByAccountId : UUID
+    +amount : Decimal
+    +status : RefundStatus
+    +reviewedByAdminId : UUID
+    +reversalReference : String
+    +approve(adminId : UUID) : void
+    +reject(adminId : UUID, reason : String) : void
+  }
+}
+
+package "Biller Integration Module" {
+  interface BillerGatewayPort <<Port>> {
+    +inquire(request : InquiryRequest) : InquiryResponse
+    +submitPayment(request : BillerPaymentRequest) : BillerPaymentResponse
+    +queryStatus(reference : String) : BillerStatusResponse
+  }
+
+  class BillerAdapterFactory <<Factory>> {
+    +getAdapter(biller : Biller) : BillerGatewayPort
+  }
+
+  class ElectroCoRestAdapter <<Adapter>>
+  class AquaCoXmlAdapter <<Adapter>>
+  class TopUpNetAsyncAdapter <<Adapter>>
+
+  class RetrySchedulePolicy {
+    +timeoutSeconds : Integer
+    +retryDelaysSeconds : List<Integer>
+    +nextRetryDelay(attemptNumber : Integer) : Integer
+  }
+}
+
+package "Notification, Audit & Reconciliation Module" {
+  class DomainEventPublisher <<Subject>> {
+    -observers : List<PaymentEventObserver>
+    +subscribe(observer : PaymentEventObserver) : void
+    +unsubscribe(observer : PaymentEventObserver) : void
+    +publish(event : DomainEvent) : void
+  }
+
+  interface PaymentEventObserver <<Observer>> {
+    +onEvent(event : DomainEvent) : void
+  }
+
+  class NotificationObserver <<Observer>>
+  class CommissionObserver <<Observer>>
+  class AuditLogObserver <<Observer>>
+  class ReconciliationObserver <<Observer>>
+
+  class Notification {
+    +notificationId : UUID
+    +paymentId : UUID
+    +channel : NotificationChannel
+    +recipient : String
+    +message : String
+    +status : NotificationStatus
+    +attemptCount : Integer
+    +markSent() : void
+    +recordFailedAttempt(maxRetries : Integer) : void
+  }
+
+  interface NotificationChannelAdapter <<Port>> <<Adapter>> {
+    +send(notification : Notification) : DeliveryResult
+  }
+
+  class SmsAdapter <<Adapter>>
+  class PushAdapter <<Adapter>>
+  class EmailAdapter <<Adapter>>
+
+  class AuditRecord {
+    +auditId : UUID
+    +actorId : String
+    +timestamp : Instant
+    +action : String
+    +targetType : String
+    +targetId : String
+    +reason : String
+  }
+
+  class SettlementReport {
+    +reportId : UUID
+    +billerCode : String
+    +settlementDate : LocalDate
+    +reconcile() : void
+  }
+
+  class ReconciliationDiscrepancy {
+    +discrepancyId : UUID
+    +reportId : UUID
+    +paymentReference : String
+    +reason : String
+    +flaggedAt : Instant
+  }
+}
+
+' Identity, Account & Risk relationships
+UserAccount "1" --> "1..*" Wallet : owns
+UserAccount "1" --> "0..1" PaymentAgent : acts as
+PaymentValidationHandler "0..1" o--> "0..1" PaymentValidationHandler : next
+PaymentValidationHandler <|-- ServiceActiveHandler
+PaymentValidationHandler <|-- AmountRangeHandler
+PaymentValidationHandler <|-- DailyLimitHandler
+PaymentValidationHandler <|-- AccountBlockHandler
+PaymentValidationHandler <|-- VelocityRuleHandler
+
+' Wallet & Ledger relationships
+Wallet "1" *--> "0..*" LedgerEntry : records
+LedgerEntryFactory ..> LedgerEntry : <<create>>
+
+' Catalog & Pricing relationships
+Biller "1" *--> "1..*" BillService : offers
+Biller "1" --> "0..*" Promotion : runs
+BillService "1" --> "1" FeeCalculationStrategy : priced by
+FeeCalculationStrategy <|.. FlatFeeStrategy
+FeeCalculationStrategy <|.. PercentageMinFeeStrategy
+FeeCalculationStrategy <|.. TieredInternetFeeStrategy
+FeeCalculationStrategy <|.. PromotionalZeroFeeStrategy
+PricingStrategyFactory ..> FeeCalculationStrategy : <<create>>
+
+' Payment & Refund relationships
+UserAccount "1" --> "0..*" Payment : initiates
+PaymentAgent "0..1" --> "0..*" Payment : assists
+BillService "1" --> "0..*" Payment : billed via
+Payment "1" o--> "1" PaymentState : current state
+PaymentState <|.. FundsHeldState
+PaymentState <|.. SentToBillerState
+PaymentState <|.. CompletedState
+PaymentState <|.. FailedState
+PaymentState <|.. UnknownState
+PaymentState <|.. RefundedState
+Payment "1" *--> "1..*" PaymentStatusHistory : tracks
+Payment "1" --> "0..*" RefundRequest : has
+PaymentCommand <|.. PayBillCommand
+PaymentCommand <|.. TopUpCommand
+PaymentCommand <|.. ApproveRefundCommand
+PaymentCommand <|.. UpdateConfigCommand
+PayBillCommand ..> Payment : orchestrates
+PayBillCommand ..> BillerGatewayPort : uses
+
+' Biller Integration relationships
+BillerGatewayPort <|.. ElectroCoRestAdapter
+BillerGatewayPort <|.. AquaCoXmlAdapter
+BillerGatewayPort <|.. TopUpNetAsyncAdapter
+BillerAdapterFactory ..> BillerGatewayPort : <<create>>
+BillerAdapterFactory "1" --> "1" RetrySchedulePolicy : configures
+
+' Notification, Audit & Reconciliation relationships
+DomainEventPublisher "1" o--> "0..*" PaymentEventObserver : notifies
+PaymentEventObserver <|.. NotificationObserver
+PaymentEventObserver <|.. CommissionObserver
+PaymentEventObserver <|.. AuditLogObserver
+PaymentEventObserver <|.. ReconciliationObserver
+Payment "1" --> "0..*" Notification : triggers
+Notification "1" --> "1" NotificationChannelAdapter : delivered via
+NotificationChannelAdapter <|.. SmsAdapter
+NotificationChannelAdapter <|.. PushAdapter
+NotificationChannelAdapter <|.. EmailAdapter
+AuditLogObserver ..> AuditRecord : <<create>>
+SettlementReport "1" *--> "0..*" ReconciliationDiscrepancy : flags
+ReconciliationDiscrepancy "0..*" --> "1" Payment : inspects
+
+@enduml
