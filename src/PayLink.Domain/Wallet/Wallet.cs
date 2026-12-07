@@ -10,38 +10,33 @@ public class Wallet
     public IReadOnlyList<LedgerEntry> Entries => _entries;
 
     public LedgerEntry Credit(decimal amount, LedgerEntryType type, string reference)
-    {
-        var entry = new LedgerEntry
-        {
-            WalletId = WalletId,
-            EntryType = type,
-            Amount = amount,
-            ReferenceId = reference
-        };
+{
+    var entry = AddEntry(type, amount, reference);
+    AvailableBalance += amount;
+    return entry;
+}
 
-        _entries.Add(entry);
-        AvailableBalance += amount;
-
-        return entry;
-    }
-
-    public LedgerEntry HoldFunds(decimal amount, string reference)
+public LedgerEntry HoldFunds(decimal amount, string reference)
 {
     if (AvailableBalance < amount)
         throw new InsufficientFundsException(WalletId, amount);
 
+    var entry = AddEntry(LedgerEntryType.Hold, amount, reference);
+    AvailableBalance -= amount;
+    HeldBalance += amount;
+    return entry;
+}
+private LedgerEntry AddEntry(LedgerEntryType type, decimal amount, string reference)
+{
     var entry = new LedgerEntry
     {
         WalletId = WalletId,
-        EntryType = LedgerEntryType.Hold,
+        EntryType = type,
         Amount = amount,
         ReferenceId = reference
     };
 
     _entries.Add(entry);
-    AvailableBalance -= amount;
-    HeldBalance += amount;
-
     return entry;
 }
 }
