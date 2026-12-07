@@ -95,4 +95,14 @@ public void HoldFunds_WithTheSameReferenceTwice_HoldsOnlyOnce()
     Assert.Equal(400m, wallet.AvailableBalance);
     Assert.Equal(100m, wallet.HeldBalance);
 }
+[Theory]
+[InlineData(0)]
+[InlineData(-5)]
+public void Credit_WithZeroOrNegativeAmount_Throws(double invalidAmount)
+{
+    var wallet = new Wallet();
+
+    Assert.Throws<ArgumentOutOfRangeException>(
+        () => wallet.Credit((decimal)invalidAmount, LedgerEntryType.TopUp, "TOP-1"));
+}
 }
