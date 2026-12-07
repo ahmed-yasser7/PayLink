@@ -13,4 +13,28 @@ public class WalletTests
 
         Assert.Equal(500m, wallet.AvailableBalance);
     }
+
+    [Fact]
+public void HoldFunds_MovesMoneyFromAvailableToHeld()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+
+    wallet.HoldFunds(352.50m, "PAY-001");
+
+    Assert.Equal(147.50m, wallet.AvailableBalance);
+    Assert.Equal(352.50m, wallet.HeldBalance);
+}
+
+[Fact]
+public void HoldFunds_WithInsufficientFunds_ThrowsAndChangesNothing()
+{
+    var wallet = new Wallet();
+    wallet.Credit(100m, LedgerEntryType.TopUp, "TOP-1");
+
+    Assert.Throws<InsufficientFundsException>(() => wallet.HoldFunds(352.50m, "PAY-002"));
+
+    Assert.Equal(100m, wallet.AvailableBalance);
+    Assert.Equal(0m, wallet.HeldBalance);
+}
 }
