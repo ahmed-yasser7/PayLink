@@ -26,6 +26,20 @@ public LedgerEntry HoldFunds(decimal amount, string reference)
     HeldBalance += amount;
     return entry;
 }
+public LedgerEntry SettleHold(decimal amount, string reference)
+{
+    var entry = AddEntry(LedgerEntryType.Settle, amount, reference);
+    HeldBalance -= amount;
+    return entry;
+}
+
+public LedgerEntry ReleaseHold(decimal amount, string reference)
+{
+    var entry = AddEntry(LedgerEntryType.Release, amount, reference);
+    HeldBalance -= amount;
+    AvailableBalance += amount;
+    return entry;
+}
 private LedgerEntry AddEntry(LedgerEntryType type, decimal amount, string reference)
 {
     var entry = new LedgerEntry
