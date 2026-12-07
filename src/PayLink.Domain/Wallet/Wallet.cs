@@ -46,7 +46,7 @@ public LedgerEntry ReleaseHold(decimal amount, string reference)
     RequireOpenHold(amount, reference);
     var entry = AddEntry(LedgerEntryType.Release, amount, reference);
     HeldBalance -= amount;
-    AvailableBalance += amount;
+    //AvailableBalance += amount;
     return entry;
 }
 private LedgerEntry AddEntry(LedgerEntryType type, decimal amount, string reference)

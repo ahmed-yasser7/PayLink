@@ -105,4 +105,32 @@ public void Credit_WithZeroOrNegativeAmount_Throws(double invalidAmount)
     Assert.Throws<ArgumentOutOfRangeException>(
         () => wallet.Credit((decimal)invalidAmount, LedgerEntryType.TopUp, "TOP-1"));
 }
+
+[Fact]
+public void Balances_AlwaysEqualTheSumOfTheLedger()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+    wallet.HoldFunds(100m, "A");
+    wallet.SettleHold(100m, "A");
+    wallet.HoldFunds(50m, "B");
+    wallet.ReleaseHold(50m, "B");
+
+    var available = wallet.Entries.Sum(e => e.EntryType switch
+    {
+        LedgerEntryType.TopUp or LedgerEntryType.Refund or LedgerEntryType.Release => e.Amount,
+        LedgerEntryType.Hold => -e.Amount,
+        _ => 0m
+    });
+
+    var held = wallet.Entries.Sum(e => e.EntryType switch
+    {
+        LedgerEntryType.Hold => e.Amount,
+        LedgerEntryType.Release or LedgerEntryType.Settle => -e.Amount,
+        _ => 0m
+    });
+
+    Assert.Equal(available, wallet.AvailableBalance);
+    Assert.Equal(held, wallet.HeldBalance);
+}
 }
