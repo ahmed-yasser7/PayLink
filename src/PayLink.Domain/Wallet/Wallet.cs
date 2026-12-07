@@ -24,4 +24,24 @@ public class Wallet
 
         return entry;
     }
+
+    public LedgerEntry HoldFunds(decimal amount, string reference)
+{
+    if (AvailableBalance < amount)
+        throw new InsufficientFundsException(WalletId, amount);
+
+    var entry = new LedgerEntry
+    {
+        WalletId = WalletId,
+        EntryType = LedgerEntryType.Hold,
+        Amount = amount,
+        ReferenceId = reference
+    };
+
+    _entries.Add(entry);
+    AvailableBalance -= amount;
+    HeldBalance += amount;
+
+    return entry;
+}
 }
