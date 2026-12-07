@@ -37,4 +37,30 @@ public void HoldFunds_WithInsufficientFunds_ThrowsAndChangesNothing()
     Assert.Equal(100m, wallet.AvailableBalance);
     Assert.Equal(0m, wallet.HeldBalance);
 }
+
+[Fact]
+public void SettleHold_SpendsTheHeldMoney()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+    wallet.HoldFunds(352.50m, "PAY-001");
+
+    wallet.SettleHold(352.50m, "PAY-001");
+
+    Assert.Equal(147.50m, wallet.AvailableBalance);
+    Assert.Equal(0m, wallet.HeldBalance);
+}
+
+[Fact]
+public void ReleaseHold_ReturnsTheMoneyToAvailable()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+    wallet.HoldFunds(352.50m, "PAY-001");
+
+    wallet.ReleaseHold(352.50m, "PAY-001");
+
+    Assert.Equal(500m, wallet.AvailableBalance);
+    Assert.Equal(0m, wallet.HeldBalance);
+}
 }
