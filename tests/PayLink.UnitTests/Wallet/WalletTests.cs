@@ -63,4 +63,36 @@ public void ReleaseHold_ReturnsTheMoneyToAvailable()
     Assert.Equal(500m, wallet.AvailableBalance);
     Assert.Equal(0m, wallet.HeldBalance);
 }
+[Fact]
+public void SettleHold_WithoutAHold_Throws()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+
+    Assert.Throws<InvalidOperationException>(() => wallet.SettleHold(100m, "PAY-404"));
+}
+
+[Fact]
+public void ReleaseHold_AfterTheHoldWasSettled_Throws()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+    wallet.HoldFunds(100m, "PAY-001");
+    wallet.SettleHold(100m, "PAY-001");
+
+    Assert.Throws<InvalidOperationException>(() => wallet.ReleaseHold(100m, "PAY-001"));
+}
+
+[Fact]
+public void HoldFunds_WithTheSameReferenceTwice_HoldsOnlyOnce()
+{
+    var wallet = new Wallet();
+    wallet.Credit(500m, LedgerEntryType.TopUp, "TOP-1");
+
+    wallet.HoldFunds(100m, "PAY-001");
+    wallet.HoldFunds(100m, "PAY-001");
+
+    Assert.Equal(400m, wallet.AvailableBalance);
+    Assert.Equal(100m, wallet.HeldBalance);
+}
 }
