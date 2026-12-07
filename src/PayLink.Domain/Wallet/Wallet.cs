@@ -11,6 +11,7 @@ public class Wallet
 
     public LedgerEntry Credit(decimal amount, LedgerEntryType type, string reference)
 {
+    RequirePositive(amount);
     var entry = AddEntry(type, amount, reference);
     AvailableBalance += amount;
     return entry;
@@ -18,6 +19,7 @@ public class Wallet
 
 public LedgerEntry HoldFunds(decimal amount, string reference)
 {
+    RequirePositive(amount);
     var existing = Find(LedgerEntryType.Hold, reference);
         if (existing is not null)
             return existing;
@@ -31,6 +33,7 @@ public LedgerEntry HoldFunds(decimal amount, string reference)
 }
 public LedgerEntry SettleHold(decimal amount, string reference)
 {
+    RequirePositive(amount);
     RequireOpenHold(amount, reference);
     var entry = AddEntry(LedgerEntryType.Settle, amount, reference);
     HeldBalance -= amount;
@@ -39,6 +42,7 @@ public LedgerEntry SettleHold(decimal amount, string reference)
 
 public LedgerEntry ReleaseHold(decimal amount, string reference)
 {
+    RequirePositive(amount);
     RequireOpenHold(amount, reference);
     var entry = AddEntry(LedgerEntryType.Release, amount, reference);
     HeldBalance -= amount;
@@ -75,5 +79,10 @@ private void RequireOpenHold(decimal amount, string reference)
     if (Find(LedgerEntryType.Settle, reference) is not null ||
         Find(LedgerEntryType.Release, reference) is not null)
         throw new InvalidOperationException($"Hold {reference} is already closed");
+}
+private static void RequirePositive(decimal amount)
+{
+    if (amount <= 0)
+        throw new ArgumentOutOfRangeException(nameof(amount), "Amount must be positive");
 }
 }
