@@ -18,6 +18,9 @@ public class Wallet
 
 public LedgerEntry HoldFunds(decimal amount, string reference)
 {
+    var existing = Find(LedgerEntryType.Hold, reference);
+        if (existing is not null)
+            return existing;
     if (AvailableBalance < amount)
         throw new InsufficientFundsException(WalletId, amount);
 
@@ -28,6 +31,7 @@ public LedgerEntry HoldFunds(decimal amount, string reference)
 }
 public LedgerEntry SettleHold(decimal amount, string reference)
 {
+    RequireOpenHold(amount, reference);
     var entry = AddEntry(LedgerEntryType.Settle, amount, reference);
     HeldBalance -= amount;
     return entry;
@@ -35,6 +39,7 @@ public LedgerEntry SettleHold(decimal amount, string reference)
 
 public LedgerEntry ReleaseHold(decimal amount, string reference)
 {
+    RequireOpenHold(amount, reference);
     var entry = AddEntry(LedgerEntryType.Release, amount, reference);
     HeldBalance -= amount;
     AvailableBalance += amount;
@@ -52,5 +57,23 @@ private LedgerEntry AddEntry(LedgerEntryType type, decimal amount, string refere
 
     _entries.Add(entry);
     return entry;
+}
+private LedgerEntry? Find(LedgerEntryType type, string reference)
+{
+    return _entries.FirstOrDefault(e => e.EntryType == type && e.ReferenceId == reference);
+}
+private void RequireOpenHold(decimal amount, string reference)
+{
+    var hold = Find(LedgerEntryType.Hold, reference);
+
+    if (hold is null)
+        throw new InvalidOperationException($"No hold found for {reference}");
+
+    if (hold.Amount != amount)
+        throw new InvalidOperationException($"Hold {reference} is for {hold.Amount}, not {amount}");
+
+    if (Find(LedgerEntryType.Settle, reference) is not null ||
+        Find(LedgerEntryType.Release, reference) is not null)
+        throw new InvalidOperationException($"Hold {reference} is already closed");
 }
 }
