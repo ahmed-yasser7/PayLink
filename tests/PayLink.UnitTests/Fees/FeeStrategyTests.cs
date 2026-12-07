@@ -43,4 +43,23 @@ public void PercentageFee_IsRoundedToTwoDecimals()
 
     Assert.Equal(1.85m, fee);
 }
+[Fact]
+public void TieredFee_IsTwoEgpUpToTwoHundred()
+{
+    var strategy = new TieredInternetFeeStrategy(new FeeOptions());
+
+    var fee = strategy.CalculateFee(new PricingContext(200m, ServiceType.Internet));
+
+    Assert.Equal(2m, fee);
+}
+
+[Fact]
+public void TieredFee_IsFourEgpAboveTwoHundred()
+{
+    var strategy = new TieredInternetFeeStrategy(new FeeOptions());
+
+    var fee = strategy.CalculateFee(new PricingContext(200.01m, ServiceType.Internet));
+
+    Assert.Equal(4m, fee);
+}
 }
