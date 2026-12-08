@@ -62,4 +62,13 @@ public void TieredFee_IsFourEgpAboveTwoHundred()
 
     Assert.Equal(4m, fee);
 }
+[Fact]
+public void PromotionalFee_IsZero()
+{
+    var strategy = new PromotionalZeroFeeStrategy();
+
+    var fee = strategy.CalculateFee(new PricingContext(350m, ServiceType.Electricity));
+
+    Assert.Equal(0m, fee);
+}
 }
