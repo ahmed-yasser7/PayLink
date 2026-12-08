@@ -15,60 +15,60 @@ public class FeeStrategyTests
         Assert.Equal(2.50m, fee);
     }
     [Fact]
-public void PercentageFee_IsOnePointFivePercentOfTheAmount()
-{
-    var strategy = new PercentageMinFeeStrategy(new FeeOptions());
+    public void PercentageFee_IsOnePointFivePercentOfTheAmount()
+    {
+        var strategy = new PercentageMinFeeStrategy(new FeeOptions());
 
-    var fee = strategy.CalculateFee(new PricingContext(100m, ServiceType.MobileTopUp));
+        var fee = strategy.CalculateFee(new PricingContext(100m, ServiceType.MobileTopUp));
 
-    Assert.Equal(1.50m, fee);
-}
+        Assert.Equal(1.50m, fee);
+    }
 
-[Fact]
-public void PercentageFee_NeverGoesBelowTheMinimum()
-{
-    var strategy = new PercentageMinFeeStrategy(new FeeOptions());
+    [Fact]
+    public void PercentageFee_NeverGoesBelowTheMinimum()
+    {
+        var strategy = new PercentageMinFeeStrategy(new FeeOptions());
 
-    var fee = strategy.CalculateFee(new PricingContext(10m, ServiceType.MobileTopUp));
+        var fee = strategy.CalculateFee(new PricingContext(10m, ServiceType.MobileTopUp));
 
-    Assert.Equal(1.00m, fee);
-}
+        Assert.Equal(1.00m, fee);
+    }
 
-[Fact]
-public void PercentageFee_IsRoundedToTwoDecimals()
-{
-    var strategy = new PercentageMinFeeStrategy(new FeeOptions());
+    [Fact]
+    public void PercentageFee_IsRoundedToTwoDecimals()
+    {
+        var strategy = new PercentageMinFeeStrategy(new FeeOptions());
 
-    var fee = strategy.CalculateFee(new PricingContext(123.45m, ServiceType.MobileTopUp));
+        var fee = strategy.CalculateFee(new PricingContext(123.45m, ServiceType.MobileTopUp));
 
-    Assert.Equal(1.85m, fee);
-}
-[Fact]
-public void TieredFee_IsTwoEgpUpToTwoHundred()
-{
-    var strategy = new TieredInternetFeeStrategy(new FeeOptions());
+        Assert.Equal(1.85m, fee);
+    }
+    [Fact]
+    public void TieredFee_IsTwoEgpUpToTwoHundred()
+    {
+        var strategy = new TieredInternetFeeStrategy(new FeeOptions());
 
-    var fee = strategy.CalculateFee(new PricingContext(200m, ServiceType.Internet));
+        var fee = strategy.CalculateFee(new PricingContext(200m, ServiceType.Internet));
 
-    Assert.Equal(2m, fee);
-}
+        Assert.Equal(2m, fee);
+    }
 
-[Fact]
-public void TieredFee_IsFourEgpAboveTwoHundred()
-{
-    var strategy = new TieredInternetFeeStrategy(new FeeOptions());
+    [Fact]
+    public void TieredFee_IsFourEgpAboveTwoHundred()
+    {
+        var strategy = new TieredInternetFeeStrategy(new FeeOptions());
 
-    var fee = strategy.CalculateFee(new PricingContext(200.01m, ServiceType.Internet));
+        var fee = strategy.CalculateFee(new PricingContext(200.01m, ServiceType.Internet));
 
-    Assert.Equal(4m, fee);
-}
-[Fact]
-public void PromotionalFee_IsZero()
-{
-    var strategy = new PromotionalZeroFeeStrategy();
+        Assert.Equal(4m, fee);
+    }
+    [Fact]
+    public void PromotionalFee_IsZero()
+    {
+        var strategy = new PromotionalZeroFeeStrategy();
 
-    var fee = strategy.CalculateFee(new PricingContext(350m, ServiceType.Electricity));
+        var fee = strategy.CalculateFee(new PricingContext(350m, ServiceType.Electricity));
 
-    Assert.Equal(0m, fee);
-}
+        Assert.Equal(0m, fee);
+    }
 }
