@@ -1,4 +1,5 @@
 using System.Globalization;
+
 using PayLink.Domain.Notifications;
 
 namespace PayLink.Application.Notifications;
