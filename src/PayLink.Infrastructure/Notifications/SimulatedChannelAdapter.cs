@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+
 using PayLink.Domain.Notifications;
 
 namespace PayLink.Infrastructure.Notifications;
