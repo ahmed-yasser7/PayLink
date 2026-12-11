@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\PayLink.Domain\PayLink.Domain.csproj" />
     <ProjectReference Include="..\..\src\PayLink.Application\PayLink.Application.csproj" />
+    <ProjectReference Include="..\..\src\PayLink.Infrastructure\PayLink.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>
