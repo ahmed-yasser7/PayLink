@@ -1,4 +1,5 @@
 using PayLink.Domain.Common;
+
 using Xunit;
 
 namespace PayLink.Domain.Tests;

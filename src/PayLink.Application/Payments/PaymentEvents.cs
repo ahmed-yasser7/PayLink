@@ -1,5 +1,5 @@
-using PayLink.Domain.Payments;
 using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
 namespace PayLink.Application.Events;
 
 /// <summary>

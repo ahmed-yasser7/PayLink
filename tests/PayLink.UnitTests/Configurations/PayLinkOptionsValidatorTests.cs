@@ -1,4 +1,5 @@
 using PayLink.Application.Configuration;
+
 using Xunit;
 
 namespace PayLink.Application.Tests;
@@ -13,8 +14,10 @@ public class PayLinkOptionsValidatorTests
         Limits = new() { DailyLimitBasicEgp = 5000, DailyLimitVerifiedEgp = 30000, MinPaymentEgp = 5, MaxPaymentEgp = 10000 },
         Fees = new()
         {
-            ElectricityFixedEgp = 2.50m, WaterFixedEgp = 2.50m,
-            MobileTopUpRate = 0.015m, MobileTopUpMinimumEgp = 1,
+            ElectricityFixedEgp = 2.50m,
+            WaterFixedEgp = 2.50m,
+            MobileTopUpRate = 0.015m,
+            MobileTopUpMinimumEgp = 1,
             InternetTiers = new() { new() { UpToEgp = 200, FeeEgp = 2 }, new() { UpToEgp = null, FeeEgp = 4 } }
         },
         Commission = new() { AgentRate = 0.40m },
