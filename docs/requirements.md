@@ -60,3 +60,16 @@
 | NFR-04 | Modifiability | Adding one test biller requires zero changes outside Biller Integration and configuration in the production code.                     | Add a mock biller and its adapter, inspect the production file diff, and rerun existing biller and payment regression tests.                                                                               |
 | NFR-05 | Auditability  | 100% of recorded money movements have an audit record identifying who, when, and why.                                                 | Reconcile test movements for top-up, hold, settlement, release, fee, and commission against audit records and report the matched percentage.                                                               |
 | NFR-06 | Testability   | CI reports at least 70% domain-logic line coverage, with the final phase required to exceed 70%.                                      | Run the domain test suite in CI, publish the line-coverage percentage, and use the reported result to check the applicable threshold.                                                                      |
+
+Ambiguities
+
+| #   | Ambiguity                                                                 | Decisions                                                                                     |
+| --- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 1   | Rounding -All money uses exact decimal types, never floating<br><br>Point | Fees are rounded up to 2 dp, any halves are rounded up using (AwayFromZero)                   |
+| 2   | Fee for Internet of 200 exactly , is it considered in low tier ?          | Tiered: 2 EGP up to 200 EGP, 4 EGP above, so 200 pays 2-EGP                                   |
+| 3   | Promotion end date inclusive?                                             | No, period is start included and end excluded                                                 |
+| 4   | Commsion when fee is 0 in a promotion                                     | 0, as commison is 40% of the fee and the fee 0.                                               |
+| 5   | Notification retry of 3 times                                             | 1 attempt + 3 retires and in the last retry if failed it's marked as undelivered.             |
+| 6   | How the wallet reports insufficient funds                                 | HoldFunds throws InsufficientFundsException; Payment Processing moves the payment to Rejected |
+| 7   | Neigitive/ zero amounts                                                   | Rejected with the function ArgumentOutOfRangeException                                        |
+| 8   | Payment sent twice with same reference number for 2<sup>nd</sup> request  | Return first result and no money moves                                                        |
