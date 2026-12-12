@@ -1,3 +1,4 @@
+
 services:
   db:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -25,3 +26,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      mock-billers:
+        condition: service_started
+
+  mock-billers:
+    build:
+      context: .
+      dockerfile: src/PayLink.MockBillers/Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8081
+    ports:
+      - "8081:8081"
