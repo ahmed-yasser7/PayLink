@@ -1,4 +1,5 @@
 namespace PayLink.Domain.Wallets;
+
 public class Wallet
 {
     public long WalletId { get; private set; }
