@@ -1,5 +1,5 @@
 using PayLink.Domain.Common;
-
+using PayLink.Domain.Wallets;
 namespace PayLink.Application.Wallets;
 
 /// <summary>
@@ -59,17 +59,6 @@ public sealed record CreditRequest(
     string Reference,
     string Reason,
     long ActorUserId);
-
-public enum LedgerEntryType
-{
-    TopUp,
-    Hold,
-    Capture,
-    Release,
-    FeeIncome,
-    AgentCommission,
-    Refund
-}
 
 public enum WalletOperationStatus
 {

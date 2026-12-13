@@ -124,12 +124,12 @@ public class WalletTests
     _ => 0m
 });
 
-var held = wallet.Entries.Sum(e => e.EntryType switch
-{
-    LedgerEntryType.Hold => e.Amount,
-    LedgerEntryType.Release or LedgerEntryType.Capture => -e.Amount,
-    _ => 0m
-});
+        var held = wallet.Entries.Sum(e => e.EntryType switch
+        {
+            LedgerEntryType.Hold => e.Amount,
+            LedgerEntryType.Release or LedgerEntryType.Capture => -e.Amount,
+            _ => 0m
+        });
 
         Assert.Equal(available, wallet.AvailableBalance);
         Assert.Equal(held, wallet.HeldBalance);
