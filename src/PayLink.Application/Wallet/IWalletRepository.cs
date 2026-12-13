@@ -4,7 +4,7 @@ namespace PayLink.Application.Wallets;
 
 public interface IWalletRepository
 {
-    Task<Wallet?> GetAsync(Guid walletId);
+    Task<Wallet?> GetAsync(long walletId);
     Task AddAsync(Wallet wallet);
     Task SaveChangesAsync();
 }

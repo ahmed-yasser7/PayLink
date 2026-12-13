@@ -1,9 +1,8 @@
 namespace PayLink.Domain.Wallets;
-
 public class Wallet
 {
-    public Guid WalletId { get; } = Guid.NewGuid();
-    public Guid OwnerAccountId { get; init; }
+    public long WalletId { get; private set; }
+    public long OwnerAccountId { get; init; }
     public decimal AvailableBalance { get; private set; }
     public decimal HeldBalance { get; private set; }
 
