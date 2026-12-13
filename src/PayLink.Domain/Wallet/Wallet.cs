@@ -36,7 +36,7 @@ public class Wallet
     {
         RequirePositive(amount);
         RequireOpenHold(amount, reference);
-        var entry = AddEntry(LedgerEntryType.Settle, amount, reference);
+        var entry = AddEntry(LedgerEntryType.Capture, amount, reference);
         HeldBalance -= amount;
         return entry;
     }
@@ -77,7 +77,7 @@ public class Wallet
         if (hold.Amount != amount)
             throw new InvalidOperationException($"Hold {reference} is for {hold.Amount}, not {amount}");
 
-        if (Find(LedgerEntryType.Settle, reference) is not null ||
+        if (Find(LedgerEntryType.Capture, reference) is not null ||
             Find(LedgerEntryType.Release, reference) is not null)
             throw new InvalidOperationException($"Hold {reference} is already closed");
     }

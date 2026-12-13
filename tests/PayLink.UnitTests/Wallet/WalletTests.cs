@@ -117,16 +117,17 @@ public class WalletTests
         wallet.ReleaseHold(50m, "B");
 
         var available = wallet.Entries.Sum(e => e.EntryType switch
-        {
-            LedgerEntryType.TopUp or LedgerEntryType.Refund or LedgerEntryType.Release => e.Amount,
-            LedgerEntryType.Hold => -e.Amount,
-            _ => 0m
-        });
+{
+    LedgerEntryType.TopUp or LedgerEntryType.Refund or LedgerEntryType.Release
+        or LedgerEntryType.FeeIncome or LedgerEntryType.AgentCommission => e.Amount,
+    LedgerEntryType.Hold => -e.Amount,
+    _ => 0m
+});
 
         var held = wallet.Entries.Sum(e => e.EntryType switch
         {
             LedgerEntryType.Hold => e.Amount,
-            LedgerEntryType.Release or LedgerEntryType.Settle => -e.Amount,
+            LedgerEntryType.Release or LedgerEntryType.Capture => -e.Amount,
             _ => 0m
         });
 
