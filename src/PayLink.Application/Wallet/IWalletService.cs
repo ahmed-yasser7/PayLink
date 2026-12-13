@@ -1,6 +1,6 @@
 using PayLink.Domain.Common;
 
-namespace PayLink.Application.Wallet;
+namespace PayLink.Application.Wallets;
 
 /// <summary>
 /// Public contract of the Accounts and Wallet module (ADR-002, ADR-003).

@@ -11,8 +11,8 @@ public enum LedgerEntryType
 
 public class LedgerEntry
 {
-    public Guid EntryId { get; init; } = Guid.NewGuid();
-    public Guid WalletId { get; init; }
+    public long EntryId { get; init; }
+    public long WalletId { get; init; }
     public LedgerEntryType EntryType { get; init; }
     public decimal Amount { get; init; }
     public string ReferenceId { get; init; } = "";
