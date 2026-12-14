@@ -21,6 +21,7 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__Default: Server=db;Database=PayLink;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True
+      PayLink__Billers__ElectoCo__BaseUrl: http://mock-billers:8081
     ports:
       - "8080:8080"
     depends_on:
