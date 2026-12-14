@@ -3,7 +3,7 @@ namespace PayLink.Domain.Wallets;
 using PayLink.Domain.Common;
 public class Wallet
 {
-    public long WalletId { get; private set; }
+    public long WalletId { get; init; }
     public long OwnerAccountId { get; init; }
     public Money AvailableBalance { get; private set; }
     public Money HeldBalance { get; private set; }
