@@ -1,16 +1,17 @@
 namespace PayLink.Domain.Wallets;
 
+using PayLink.Domain.Common;
 public class Wallet
 {
-    public long WalletId { get; private set; }
+    public long WalletId { get; init; }
     public long OwnerAccountId { get; init; }
-    public decimal AvailableBalance { get; private set; }
-    public decimal HeldBalance { get; private set; }
+    public Money AvailableBalance { get; private set; }
+    public Money HeldBalance { get; private set; }
 
     private readonly List<LedgerEntry> _entries = new();
     public IReadOnlyList<LedgerEntry> Entries => _entries;
 
-    public LedgerEntry Credit(decimal amount, LedgerEntryType type, string reference)
+    public LedgerEntry Credit(Money amount, LedgerEntryType type, string reference)
     {
         RequirePositive(amount);
         var entry = AddEntry(type, amount, reference);
@@ -18,7 +19,7 @@ public class Wallet
         return entry;
     }
 
-    public LedgerEntry HoldFunds(decimal amount, string reference)
+    public LedgerEntry HoldFunds(Money amount, string reference)
     {
         RequirePositive(amount);
         var existing = Find(LedgerEntryType.Hold, reference);
@@ -32,7 +33,7 @@ public class Wallet
         HeldBalance += amount;
         return entry;
     }
-    public LedgerEntry SettleHold(decimal amount, string reference)
+    public LedgerEntry SettleHold(Money amount, string reference)
     {
         RequirePositive(amount);
         RequireOpenHold(amount, reference);
@@ -41,7 +42,7 @@ public class Wallet
         return entry;
     }
 
-    public LedgerEntry ReleaseHold(decimal amount, string reference)
+    public LedgerEntry ReleaseHold(Money amount, string reference)
     {
         RequirePositive(amount);
         RequireOpenHold(amount, reference);
@@ -50,7 +51,7 @@ public class Wallet
         AvailableBalance += amount;
         return entry;
     }
-    private LedgerEntry AddEntry(LedgerEntryType type, decimal amount, string reference)
+    private LedgerEntry AddEntry(LedgerEntryType type, Money amount, string reference)
     {
         var entry = new LedgerEntry
         {
@@ -67,7 +68,7 @@ public class Wallet
     {
         return _entries.FirstOrDefault(e => e.EntryType == type && e.ReferenceId == reference);
     }
-    private void RequireOpenHold(decimal amount, string reference)
+    private void RequireOpenHold(Money amount, string reference)
     {
         var hold = Find(LedgerEntryType.Hold, reference);
 
@@ -81,9 +82,9 @@ public class Wallet
             Find(LedgerEntryType.Release, reference) is not null)
             throw new InvalidOperationException($"Hold {reference} is already closed");
     }
-    private static void RequirePositive(decimal amount)
+    private static void RequirePositive(Money amount)
     {
-        if (amount <= 0)
+        if (amount <= Money.Zero)
             throw new ArgumentOutOfRangeException(nameof(amount), "Amount must be positive");
     }
 }
