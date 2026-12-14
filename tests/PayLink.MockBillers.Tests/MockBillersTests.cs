@@ -116,15 +116,40 @@ public class MockBillersTests : IClassFixture<MockBillersFactory>, IAsyncLifetim
     }
 
     [Fact]
-    public async Task TopUpNet_replies_accepted_then_becomes_success()
+    public async Task TopUpNet_replies_accepted_and_stays_pending_until_a_callback()
     {
+        // "never" means no callback is ever scheduled, so this check cannot race
+        await Switch("topupnet", new { callbackOutcome = "never" });
+
         var accepted = await _client.PostAsJsonAsync("/topupnet/topups",
             new { reference = "T1", phoneNumber = "01012345678", amount = 50, callbackUrl = "http://127.0.0.1:1/unreachable" });
+
         Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
         Assert.Contains("pending", await _client.GetStringAsync("/topupnet/topups/T1"));
+    }
 
-        await Task.Delay(500);
-        Assert.Contains("success", await _client.GetStringAsync("/topupnet/topups/T1"));
+    [Fact]
+    public async Task TopUpNet_becomes_success_after_the_callback()
+    {
+        await _client.PostAsJsonAsync("/topupnet/topups",
+            new { reference = "T2", phoneNumber = "01012345678", amount = 50, callbackUrl = "http://127.0.0.1:1/unreachable" });
+
+        var reachedSuccess = await WaitUntilAsync(async () =>
+            (await _client.GetStringAsync("/topupnet/topups/T2")).Contains("success"));
+
+        Assert.True(reachedSuccess);
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<Task<bool>> condition, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await condition())
+                return true;
+            await Task.Delay(50);
+        }
+        return false;
     }
 
     [Fact]
