@@ -19,10 +19,10 @@ public abstract class PaymentStateBase : IPaymentState
     public virtual TransitionResult MarkUnknown(Payment payment, DateTimeOffset at) => Invalid();
     public virtual TransitionResult MarkRefunded(Payment payment, DateTimeOffset at) => Invalid();
 
-    /// <summary>Moves the payment to the next state and reports success.</summary>
-    protected static TransitionResult Move(Payment payment, IPaymentState next)
+    /// <summary>Moves the payment to the next state, records it in the history and reports success.</summary>
+    protected static TransitionResult Move(Payment payment, IPaymentState next, DateTimeOffset at, string? reason = null)
     {
-        payment.TransitionTo(next);
+        payment.TransitionTo(next, reason, at);
         return new TransitionResult(TransitionStatus.Applied);
     }
 

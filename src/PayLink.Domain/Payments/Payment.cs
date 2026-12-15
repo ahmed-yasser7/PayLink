@@ -25,12 +25,16 @@ public sealed class Payment
     public Money Total => BillAmount + Fee;
     public PaymentStatus Status => _state.Status;
 
-    // Filled in by the next TDD cycle (Group 4: history tests come first).
+    /// <summary>One record per state change, starting with null -> Initiated. Refused or ignored events add nothing.</summary>
     public IReadOnlyList<PaymentStatusHistory> History => _history;
 
     /// <summary>Creates a payment in state Initiated.</summary>
-    public static Payment Create(string reference, Money billAmount, Money fee, DateTimeOffset at) =>
-        new(reference, billAmount, fee);
+    public static Payment Create(string reference, Money billAmount, Money fee, DateTimeOffset at)
+    {
+        var payment = new Payment(reference, billAmount, fee);
+        payment._history.Add(new PaymentStatusHistory(null, PaymentStatus.Initiated, null, at));
+        return payment;
+    }
 
     /// <summary>Initiated -> FundsHeld: fraud checks passed and the wallet hold succeeded.</summary>
     public TransitionResult ApproveAndHoldFunds(DateTimeOffset at) => _state.ApproveAndHoldFunds(this, at);
@@ -54,5 +58,9 @@ public sealed class Payment
     public TransitionResult MarkRefunded(DateTimeOffset at) => _state.MarkRefunded(this, at);
 
     /// <summary>Called only by the state classes, after they decide a transition is allowed.</summary>
-    internal void TransitionTo(IPaymentState next) => _state = next;
+    internal void TransitionTo(IPaymentState next, string? reason, DateTimeOffset at)
+    {
+        _history.Add(new PaymentStatusHistory(_state.Status, next.Status, reason, at));
+        _state = next;
+    }
 }
