@@ -3,49 +3,56 @@ using PayLink.Domain.Common;
 namespace PayLink.Domain.Payments;
 
 /// <summary>
-/// The Payment aggregate. Allowed transitions are exactly the ones in brief section 2.5.
-///
-/// *** RED STUB *** Every member throws NotImplementedException so the project compiles and
-/// the transition tests fail for the right reason. The real State-pattern code replaces this
-/// in the green commit. Time is passed in ("at") so tests control the clock.
+/// The Payment aggregate. It holds its current state and forwards every event to it (State pattern).
+/// Which transitions are allowed is decided by the state classes, exactly as in brief section 2.5.
+/// Time is passed in ("at") so tests control the clock.
 /// </summary>
 public sealed class Payment
 {
-    private Payment() { }
+    private readonly List<PaymentStatusHistory> _history = new();
+    private IPaymentState _state = new InitiatedState();
 
-    public string Reference => throw new NotImplementedException();
-    public PaymentStatus Status => throw new NotImplementedException();
-    public IReadOnlyList<PaymentStatusHistory> History => throw new NotImplementedException();
+    private Payment(string reference, Money billAmount, Money fee)
+    {
+        Reference = reference;
+        BillAmount = billAmount;
+        Fee = fee;
+    }
+
+    public string Reference { get; }
+    public Money BillAmount { get; }
+    public Money Fee { get; }
+    public Money Total => BillAmount + Fee;
+    public PaymentStatus Status => _state.Status;
+
+    // Filled in by the next TDD cycle (Group 4: history tests come first).
+    public IReadOnlyList<PaymentStatusHistory> History => _history;
 
     /// <summary>Creates a payment in state Initiated.</summary>
-    public static Payment Create(string reference, Money billAmount, Money fee, DateTimeOffset at)
-        => throw new NotImplementedException();
+    public static Payment Create(string reference, Money billAmount, Money fee, DateTimeOffset at) =>
+        new(reference, billAmount, fee);
 
     /// <summary>Initiated -> FundsHeld: fraud checks passed and the wallet hold succeeded.</summary>
-    public TransitionResult ApproveAndHoldFunds(DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult ApproveAndHoldFunds(DateTimeOffset at) => _state.ApproveAndHoldFunds(this, at);
 
     /// <summary>Initiated -> Rejected: a fraud check failed or funds were insufficient.</summary>
-    public TransitionResult Reject(string reason, DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult Reject(string reason, DateTimeOffset at) => _state.Reject(this, reason, at);
 
     /// <summary>FundsHeld -> SentToBiller: the request was sent to the biller.</summary>
-    public TransitionResult SendToBiller(DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult SendToBiller(DateTimeOffset at) => _state.SendToBiller(this, at);
 
-    /// <summary>SentToBiller or Unknown -> Completed: the biller confirmed (live answer, callback, retry or settlement file).</summary>
-    public TransitionResult ApplyBillerSuccess(DateTimeOffset at)
-        => throw new NotImplementedException();
+    /// <summary>SentToBiller or Unknown -> Completed: the biller confirmed.</summary>
+    public TransitionResult ApplyBillerSuccess(DateTimeOffset at) => _state.ApplyBillerSuccess(this, at);
 
     /// <summary>SentToBiller or Unknown -> Failed: the biller refused, or reconciliation found no payment.</summary>
-    public TransitionResult ApplyBillerRefusal(string reason, DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult ApplyBillerRefusal(string reason, DateTimeOffset at) => _state.ApplyBillerRefusal(this, reason, at);
 
     /// <summary>SentToBiller -> Unknown: no answer within the timeout. Money stays held.</summary>
-    public TransitionResult MarkUnknown(DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult MarkUnknown(DateTimeOffset at) => _state.MarkUnknown(this, at);
 
     /// <summary>Failed -> Refunded: the hold was released to the wallet.</summary>
-    public TransitionResult MarkRefunded(DateTimeOffset at)
-        => throw new NotImplementedException();
+    public TransitionResult MarkRefunded(DateTimeOffset at) => _state.MarkRefunded(this, at);
+
+    /// <summary>Called only by the state classes, after they decide a transition is allowed.</summary>
+    internal void TransitionTo(IPaymentState next) => _state = next;
 }
