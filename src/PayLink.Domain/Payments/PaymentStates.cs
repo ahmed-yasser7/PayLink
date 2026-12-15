@@ -65,14 +65,17 @@ public sealed class FailedState : PaymentStateBase
 public sealed class CompletedState : PaymentStateBase
 {
     public override PaymentStatus Status => PaymentStatus.Completed;
+    protected override bool IsFinal => true;
 }
 
 public sealed class RejectedState : PaymentStateBase
 {
     public override PaymentStatus Status => PaymentStatus.Rejected;
+    protected override bool IsFinal => true;
 }
 
 public sealed class RefundedState : PaymentStateBase
 {
     public override PaymentStatus Status => PaymentStatus.Refunded;
+    protected override bool IsFinal => true;
 }

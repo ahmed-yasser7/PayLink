@@ -8,6 +8,9 @@ public abstract class PaymentStateBase : IPaymentState
 {
     public abstract PaymentStatus Status { get; }
 
+    /// <summary>Final states (Completed, Rejected, Refunded) accept no event and answer AlreadyFinal instead of InvalidTransition.</summary>
+    protected virtual bool IsFinal => false;
+
     public virtual TransitionResult ApproveAndHoldFunds(Payment payment, DateTimeOffset at) => Invalid();
     public virtual TransitionResult Reject(Payment payment, string reason, DateTimeOffset at) => Invalid();
     public virtual TransitionResult SendToBiller(Payment payment, DateTimeOffset at) => Invalid();
@@ -23,5 +26,6 @@ public abstract class PaymentStateBase : IPaymentState
         return new TransitionResult(TransitionStatus.Applied);
     }
 
-    private static TransitionResult Invalid() => new(TransitionStatus.InvalidTransition);
+    private TransitionResult Invalid() =>
+        new(IsFinal ? TransitionStatus.AlreadyFinal : TransitionStatus.InvalidTransition);
 }
