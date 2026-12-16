@@ -118,22 +118,42 @@ public class WalletTests
         wallet.HoldFunds(Egp(50m), "B");
         wallet.ReleaseHold(Egp(50m), "B");
 
-        var available = wallet.Entries.Sum(e => e.EntryType switch
-        {
-            LedgerEntryType.TopUp or LedgerEntryType.Refund or LedgerEntryType.Release => e.Amount.Amount,
-            LedgerEntryType.FeeIncome or LedgerEntryType.AgentCommission => e.Amount.Amount,
-            LedgerEntryType.Hold => -e.Amount.Amount,
-            _ => 0m
-        });
+        Assert.Equal(SumOf(wallet, BalanceBucket.Available), wallet.AvailableBalance.Amount);
+        Assert.Equal(SumOf(wallet, BalanceBucket.Held), wallet.HeldBalance.Amount);
+    }
 
-        var held = wallet.Entries.Sum(e => e.EntryType switch
-        {
-            LedgerEntryType.Hold => e.Amount.Amount,
-            LedgerEntryType.Release or LedgerEntryType.Capture => -e.Amount.Amount,
-            _ => 0m
-        });
+    private static decimal SumOf(Wallet wallet, BalanceBucket bucket)
+    {
+        return wallet.Entries
+            .Where(e => e.Bucket == bucket)
+            .Sum(e => e.Direction == LedgerDirection.Credit ? e.Amount.Amount : -e.Amount.Amount);
+    }
+    [Fact]
+    public void Credit_WritesOneCreditRowOnTheAvailableBucket()
+    {
+        var wallet = new Wallet();
 
-        Assert.Equal(available, wallet.AvailableBalance.Amount);
-        Assert.Equal(held, wallet.HeldBalance.Amount);
+        var rows = wallet.Credit(Egp(500m), LedgerEntryType.TopUp, "TOP-1");
+
+        var row = Assert.Single(rows);
+        Assert.Equal(LedgerDirection.Credit, row.Direction);
+        Assert.Equal(BalanceBucket.Available, row.Bucket);
+        Assert.Equal(Egp(500m), row.Amount);
+        Assert.Equal(Egp(500m), row.BalanceAfter);
+    }
+
+    [Fact]
+    public void HoldFunds_WritesADebitOnAvailableAndACreditOnHeld()
+    {
+        var wallet = new Wallet();
+        wallet.Credit(Egp(500m), LedgerEntryType.TopUp, "TOP-1");
+
+        var rows = wallet.HoldFunds(Egp(352.50m), "PAY-001");
+
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, r => r.Direction == LedgerDirection.Debit
+            && r.Bucket == BalanceBucket.Available && r.BalanceAfter == Egp(147.50m));
+        Assert.Contains(rows, r => r.Direction == LedgerDirection.Credit
+            && r.Bucket == BalanceBucket.Held && r.BalanceAfter == Egp(352.50m));
     }
 }
