@@ -42,5 +42,12 @@
 | 2026-12-16 | Ahmed | Fix: config typo | Manual, after the AI report | N/A (found by the AI) | `ElectoCo` in `appsettings.json` and compose, while the code reads `ElectroCo:BaseUrl` | Accepted: fixed in its own commit inside the AquaCo PR |
 | 2026-12-16 | Ahmed | Implementation: TopUpNet adapter and callback (Step 0 review) | Antigravity (Gemini 4 Hydrogen) | Read repo and mock, find what exists for completing a payment, stop and wait | Found the existing `IPaymentResolver`, summarised the mock contract (202 accepted, callback, duplicate callback switch) and proposed route, responses and config | Fixed: it mapped every `4xx` to `Refused`, but `408` and `429` don't say the biller refused, so they became `TimedOut`. I rejected a stub `IPaymentResolver` in `Program.cs` (it would hide a missing real implementation) and raised the log level for an invalid transition to Warning |
 | 2026-12-16 | Ahmed | Implementation: TopUpNet adapter and callback (red and green) | Antigravity (Gemini 4 Hydrogen) | Confirmed decisions, hard case 6 test must assert the duplicate log | Red commit, green commit, adapter, `POST /api/callbacks/topupnet`, 240 unit and 10 integration tests passing | Accepted with limits: hard case 6 is proven with a fake resolver, not end to end. `InquireAsync` returns `Unavailable` (no inquiry endpoint) and the callback is unsigned |
-##### 
+| 2026-12-16 | Ahmed | Design | Antigravity (Gemini 4 Hydrogen) | Persistence analysis (Step 0, read and stop) | Proposed domain changes, unique indexes, repository interface and a real SQL Server test plan | Fixed: biller code was missing, an old `Create` overload allowed default idempotency keys, `Detach` leaked EF into the Application layer, and history order relied on the key or timestamps |
+| 2026-12-16 | Ahmed | Tests and code | Antigravity (Gemini 4 Hydrogen) |Approval with 9 changes | Changed `Payment`, added the interface, exceptions and tests; stopped on quota before mapping, repository and resolver | Fixed: unfinished; three resolver test cases checked an object the fake never updated; unit test project lacked a configuration package |
+| 2026-12-16 | Ahmed | Code | Claude Sonnet 5.5 | Finish from the uploaded source bundle | EF mapping, repository, resolver, DI registration and test corrections | Fixed: build and SQL Server tests passed, but Claude missed the missing package and the parallel-test fault in the fake |
+| 2026-12-16 | Ahmed | Testing | Claude Sonnet 5.5 | Failing parallel resolve test | The fake's save wrote every caller's copy, so no conflict occurred; changed it to save only the caller's copy | Accepted: the fault was in the test double, not the resolver |
 
+
+
+
+#####
