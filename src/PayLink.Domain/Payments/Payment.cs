@@ -12,26 +12,73 @@ public sealed class Payment
     private readonly List<PaymentStatusHistory> _history = new();
     private IPaymentState _state = new InitiatedState();
 
-    private Payment(string reference, Money billAmount, Money fee)
+    private Payment()
     {
+        BillerCode = string.Empty;
+        Reference = string.Empty;
+        IdempotencyKey = string.Empty;
+    }
+
+    private Payment(
+        Guid id,
+        string reference,
+        long customerUserId,
+        string billerCode,
+        string idempotencyKey,
+        Money billAmount,
+        Money fee)
+    {
+        Id = id;
         Reference = reference;
+        CustomerUserId = customerUserId;
+        BillerCode = billerCode;
+        IdempotencyKey = idempotencyKey;
         BillAmount = billAmount;
         Fee = fee;
     }
 
-    public string Reference { get; }
-    public Money BillAmount { get; }
-    public Money Fee { get; }
+    public Guid Id { get; private set; }
+    public long CustomerUserId { get; private set; }
+    public string BillerCode { get; private set; }
+    public string Reference { get; private set; }
+    public string IdempotencyKey { get; private set; }
+    public Money BillAmount { get; private set; }
+    public Money Fee { get; private set; }
     public Money Total => BillAmount + Fee;
     public PaymentStatus Status => _state.Status;
+
+    private PaymentStatus PersistedStatus
+    {
+        get => _state.Status;
+        set => _state = StateFor(value);
+    }
 
     /// <summary>One record per state change, starting with null -> Initiated. Refused or ignored events add nothing.</summary>
     public IReadOnlyList<PaymentStatusHistory> History => _history;
 
     /// <summary>Creates a payment in state Initiated.</summary>
-    public static Payment Create(string reference, Money billAmount, Money fee, DateTimeOffset at)
+    public static Payment Create(
+        string reference,
+        long customerUserId,
+        string billerCode,
+        string idempotencyKey,
+        Money billAmount,
+        Money fee,
+        DateTimeOffset at)
     {
-        var payment = new Payment(reference, billAmount, fee);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reference);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(customerUserId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(billerCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+
+        var payment = new Payment(
+            Guid.NewGuid(),
+            reference,
+            customerUserId,
+            billerCode,
+            idempotencyKey,
+            billAmount,
+            fee);
         payment._history.Add(new PaymentStatusHistory(null, PaymentStatus.Initiated, null, at));
         return payment;
     }
@@ -63,4 +110,17 @@ public sealed class Payment
         _history.Add(new PaymentStatusHistory(_state.Status, next.Status, reason, at));
         _state = next;
     }
+
+    private static IPaymentState StateFor(PaymentStatus status) => status switch
+    {
+        PaymentStatus.Initiated => new InitiatedState(),
+        PaymentStatus.FundsHeld => new FundsHeldState(),
+        PaymentStatus.SentToBiller => new SentToBillerState(),
+        PaymentStatus.Unknown => new UnknownState(),
+        PaymentStatus.Completed => new CompletedState(),
+        PaymentStatus.Rejected => new RejectedState(),
+        PaymentStatus.Failed => new FailedState(),
+        PaymentStatus.Refunded => new RefundedState(),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown payment status.")
+    };
 }

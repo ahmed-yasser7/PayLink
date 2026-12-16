@@ -21,7 +21,7 @@ internal static class PaymentScenarios
     public static readonly DateTimeOffset T0 = new(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
 
     public static Payment NewPayment() =>
-        Payment.Create("PL-0001", Money.Egp(350m), Money.Egp(2.50m), T0);
+        Payment.Create("PL-0001", 1L, "ELECTROCO", "idem-PL-0001", Money.Egp(350m), Money.Egp(2.50m), T0);
 
     /// <summary>Walks a new payment along the legal path to the requested state.</summary>
     public static Payment Reach(PaymentStatus target)

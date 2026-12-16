@@ -47,7 +47,7 @@ public class TopUpNetCallbackTests
 
     private static Payment CreatePayment(string reference, PaymentStatus targetStatus)
     {
-        var p = Payment.Create(reference, Money.Egp(50m), Money.Egp(1m), T0);
+        var p = Payment.Create(reference, 1L, "TOPUPNET", $"idem-{reference}", Money.Egp(50m), Money.Egp(1m), T0);
         switch (targetStatus)
         {
             case PaymentStatus.Initiated:
