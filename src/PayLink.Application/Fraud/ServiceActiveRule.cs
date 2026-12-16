@@ -10,6 +10,14 @@ public sealed class ServiceActiveRule : FraudRuleBase
         _services = services;
     }
 
-    protected override Task<FraudCheckResult> EvaluateAsync(FraudContext context, CancellationToken ct) =>
-        throw new NotImplementedException();
+    protected override async Task<FraudCheckResult> EvaluateAsync(FraudContext context, CancellationToken ct)
+    {
+        bool active = await _services.IsServiceActiveAsync(context.ServiceId, ct);
+        if (!active)
+        {
+            return FraudCheckResult.Reject(RejectionReason.ServiceInactive, $"Service {context.ServiceId} is not active.");
+        }
+
+        return FraudCheckResult.Pass();
+    }
 }

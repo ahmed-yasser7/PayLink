@@ -12,5 +12,15 @@ public static class FraudChainFactory
         IVerificationLevelPort levels,
         IServiceStatusPort services,
         IPaymentHistoryPort history,
-        IOptionsMonitor<PayLinkOptions> options) => throw new NotImplementedException();
+        IOptionsMonitor<PayLinkOptions> options)
+    {
+        var first = new AccountNotBlockedRule(blocks);
+
+        first.SetNext(new ServiceActiveRule(services))
+            .SetNext(new DailyLimitRule(levels, history, options))
+            .SetNext(new VelocityRule(history, blocks, options))
+            .SetNext(new AmountRangeRule(options));
+
+        return first;
+    }
 }

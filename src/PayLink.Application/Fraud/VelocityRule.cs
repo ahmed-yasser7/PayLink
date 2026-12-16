@@ -21,6 +21,28 @@ public sealed class VelocityRule : FraudRuleBase
         _options = options;
     }
 
-    protected override Task<FraudCheckResult> EvaluateAsync(FraudContext context, CancellationToken ct) =>
-        throw new NotImplementedException();
+    protected override async Task<FraudCheckResult> EvaluateAsync(FraudContext context, CancellationToken ct)
+    {
+        VelocityOptions velocity = _options.CurrentValue.Velocity;
+        DateTimeOffset windowStart = context.At.AddSeconds(-velocity.WindowSeconds);
+
+        // Earlier attempts in the window. This payment is attempt number (attempts + 1),
+        // so it is allowed while attempts < MaxPayments ("more than 5" is blocked).
+        int attempts = await _history.CountAttemptsSinceAsync(context.CustomerUserId, windowStart, ct);
+        if (attempts < velocity.MaxPayments)
+        {
+            return FraudCheckResult.Pass();
+        }
+
+        string detail = $"More than {velocity.MaxPayments} payments in {velocity.WindowSeconds} seconds; " +
+                        $"account blocked for {velocity.BlockMinutes} minutes.";
+        await _blocks.BlockAsync(
+            context.CustomerUserId,
+            context.At.AddMinutes(velocity.BlockMinutes),
+            detail,
+            SystemActorUserId,
+            ct);
+
+        return FraudCheckResult.Reject(RejectionReason.VelocityExceeded, detail);
+    }
 }
