@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
+using PayLink.API.Callbacks;
 using PayLink.Infrastructure;
 using PayLink.Infrastructure.Billers;
 using PayLink.Infrastructure.Persistence;
@@ -34,6 +35,7 @@ if (app.Environment.IsDevelopment())
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapTopUpNetCallback();
 app.MapHealthChecks("/health");
 
 app.Run();

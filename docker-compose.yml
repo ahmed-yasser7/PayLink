@@ -23,6 +23,8 @@ services:
       ConnectionStrings__Default: Server=db;Database=PayLink;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=True
       PayLink__Billers__ElectroCo__BaseUrl: http://mock-billers:8081
       PayLink__Billers__AquaCo__BaseUrl: http://mock-billers:8081
+      PayLink__Billers__TopUpNet__BaseUrl: http://mock-billers:8081
+      PayLink__Billers__TopUpNet__CallbackUrl: http://api:8080/api/callbacks/topupnet
     ports:
       - "8080:8080"
     depends_on:
