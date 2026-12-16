@@ -264,6 +264,7 @@ public class PaymentResolverTests
     private sealed class FakePaymentRepository : IPaymentRepository
     {
         private readonly object _gate = new();
+        private readonly AsyncLocal<Payment?> _lastLoaded = new();
         private readonly Dictionary<string, (Payment Payment, int Version)> _store = new(StringComparer.Ordinal);
         private readonly Queue<Payment> _queuedLoads = new();
         private readonly Queue<Exception> _queuedSaveExceptions = new();
@@ -313,6 +314,7 @@ public class PaymentResolverTests
 
                 var copy = CloneAtStatus(entry.Payment);
                 _loadedVersions[copy] = entry.Version;
+                _lastLoaded.Value = copy;
                 return Task.FromResult<Payment?>(copy);
             }
         }
@@ -340,21 +342,22 @@ public class PaymentResolverTests
                     throw _queuedSaveExceptions.Dequeue();
                 }
 
-                foreach (var kv in _loadedVersions.ToList())
+                // Save only the copy this caller loaded, as a real DbContext would.
+                var tracked = _lastLoaded.Value;
+                if (tracked is not null
+                    && _loadedVersions.TryGetValue(tracked, out var loadedVersion)
+                    && _store.TryGetValue(tracked.Reference, out var current))
                 {
-                    var tracked = kv.Key;
-                    if (_store.TryGetValue(tracked.Reference, out var current) && tracked.Status != current.Payment.Status)
+                    if (loadedVersion != current.Version)
                     {
-                        if (kv.Value != current.Version)
-                        {
-                            _loadedVersions.Remove(tracked);
-                            throw new PaymentConcurrencyException("Simulated concurrency conflict.");
-                        }
-
-                        _store[tracked.Reference] = (CloneAtStatus(tracked), current.Version + 1);
-                        SaveCount++;
-                        LastSaved = tracked;
+                        _loadedVersions.Remove(tracked);
+                        throw new PaymentConcurrencyException("Simulated concurrency conflict.");
                     }
+
+                    _store[tracked.Reference] = (CloneAtStatus(tracked), current.Version + 1);
+                    _loadedVersions[tracked] = current.Version + 1;
+                    SaveCount++;
+                    LastSaved = tracked;
                 }
             }
 
