@@ -61,6 +61,23 @@ public class Wallet
         Post(LedgerEntryType.Capture, LedgerDirection.Debit, BalanceBucket.Held, amount, reference)
     };
     }
+    public bool HasEntry(LedgerEntryType type, string reference)
+    {
+        return Find(type, reference) is not null;
+    }
+
+    public Money? OpenHoldAmount(string reference)
+    {
+        var hold = Find(LedgerEntryType.Hold, reference);
+
+        if (hold is null ||
+            HasEntry(LedgerEntryType.Capture, reference) ||
+            HasEntry(LedgerEntryType.Release, reference))
+            return null;
+
+        return hold.Amount;
+    }
+
     private LedgerEntry Post(LedgerEntryType type, LedgerDirection direction,
     BalanceBucket bucket, Money amount, string reference)
     {
