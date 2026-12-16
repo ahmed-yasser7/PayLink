@@ -105,8 +105,8 @@ public class PaymentResolverTests
             null));
 
         Assert.Equal(ResolveStatus.Applied, result.Status);
-        Assert.Equal(PaymentStatus.Completed, payment.Status);
-        Assert.Equal(T1, payment.History[^1].OccurredAt);
+        Assert.Equal(PaymentStatus.Completed, repo.LastSaved!.Status);
+        Assert.Equal(T1, repo.LastSaved!.History[^1].OccurredAt);
         Assert.Equal(1, repo.SaveCount);
         Assert.Contains(logs.Entries, e => e.HasStructuredReference("PL-RES-1"));
     }
@@ -126,8 +126,8 @@ public class PaymentResolverTests
             "Settlement missing"));
 
         Assert.Equal(ResolveStatus.Applied, result.Status);
-        Assert.Equal(PaymentStatus.Failed, payment.Status);
-        Assert.Equal("Settlement missing", payment.History[^1].Reason);
+        Assert.Equal(PaymentStatus.Failed, repo.LastSaved!.Status);
+        Assert.Equal("Settlement missing", repo.LastSaved!.History[^1].Reason);
         Assert.Equal(1, repo.SaveCount);
         Assert.Contains(logs.Entries, e => e.HasStructuredReference("PL-RES-2"));
     }
@@ -270,6 +270,7 @@ public class PaymentResolverTests
         private readonly Dictionary<Payment, int> _loadedVersions = new(ReferenceEqualityComparer.Instance);
 
         public int SaveCount { get; private set; }
+        public Payment? LastSaved { get; private set; }
         public Action? OnBeforeSave { get; set; }
 
         public void Seed(Payment payment)
@@ -352,6 +353,7 @@ public class PaymentResolverTests
 
                         _store[tracked.Reference] = (CloneAtStatus(tracked), current.Version + 1);
                         SaveCount++;
+                        LastSaved = tracked;
                     }
                 }
             }

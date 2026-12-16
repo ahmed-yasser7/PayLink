@@ -47,10 +47,11 @@ public sealed class Payment
     public Money Total => BillAmount + Fee;
     public PaymentStatus Status => _state.Status;
 
-    private PaymentStatus PersistedStatus
+    // Used only by persistence: the current state as a string.
+    private string PersistedStatus
     {
-        get => _state.Status;
-        set => _state = StateFor(value);
+        get => _state.Status.ToString();
+        set => _state = StateFor(Enum.Parse<PaymentStatus>(value));
     }
 
     /// <summary>One record per state change, starting with null -> Initiated. Refused or ignored events add nothing.</summary>
