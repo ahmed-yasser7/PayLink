@@ -11,53 +11,75 @@ public class Wallet
     private readonly List<LedgerEntry> _entries = new();
     public IReadOnlyList<LedgerEntry> Entries => _entries;
 
-    public LedgerEntry Credit(Money amount, LedgerEntryType type, string reference)
+    public IReadOnlyList<LedgerEntry> Credit(Money amount, LedgerEntryType type, string reference)
     {
         RequirePositive(amount);
-        var entry = AddEntry(type, amount, reference);
-        AvailableBalance += amount;
-        return entry;
+
+        return new[] { Post(type, LedgerDirection.Credit, BalanceBucket.Available, amount, reference) };
     }
 
-    public LedgerEntry HoldFunds(Money amount, string reference)
+    public IReadOnlyList<LedgerEntry> HoldFunds(Money amount, string reference)
     {
         RequirePositive(amount);
-        var existing = Find(LedgerEntryType.Hold, reference);
-        if (existing is not null)
+
+        var existing = _entries
+            .Where(e => e.EntryType == LedgerEntryType.Hold && e.ReferenceId == reference)
+            .ToList();
+
+        if (existing.Count > 0)
             return existing;
+
         if (AvailableBalance < amount)
             throw new InsufficientFundsException(WalletId, amount);
 
-        var entry = AddEntry(LedgerEntryType.Hold, amount, reference);
-        AvailableBalance -= amount;
-        HeldBalance += amount;
-        return entry;
+        return new[]
+        {
+        Post(LedgerEntryType.Hold, LedgerDirection.Debit, BalanceBucket.Available, amount, reference),
+        Post(LedgerEntryType.Hold, LedgerDirection.Credit, BalanceBucket.Held, amount, reference)
+    };
     }
-    public LedgerEntry SettleHold(Money amount, string reference)
+    public IReadOnlyList<LedgerEntry> ReleaseHold(Money amount, string reference)
     {
         RequirePositive(amount);
         RequireOpenHold(amount, reference);
-        var entry = AddEntry(LedgerEntryType.Capture, amount, reference);
-        HeldBalance -= amount;
-        return entry;
+
+        return new[]
+        {
+        Post(LedgerEntryType.Release, LedgerDirection.Debit, BalanceBucket.Held, amount, reference),
+        Post(LedgerEntryType.Release, LedgerDirection.Credit, BalanceBucket.Available, amount, reference)
+    };
     }
 
-    public LedgerEntry ReleaseHold(Money amount, string reference)
+
+    public IReadOnlyList<LedgerEntry> SettleHold(Money amount, string reference)
     {
         RequirePositive(amount);
         RequireOpenHold(amount, reference);
-        var entry = AddEntry(LedgerEntryType.Release, amount, reference);
-        HeldBalance -= amount;
-        AvailableBalance += amount;
-        return entry;
+
+        return new[]
+        {
+        Post(LedgerEntryType.Capture, LedgerDirection.Debit, BalanceBucket.Held, amount, reference)
+    };
     }
-    private LedgerEntry AddEntry(LedgerEntryType type, Money amount, string reference)
+    private LedgerEntry Post(LedgerEntryType type, LedgerDirection direction,
+    BalanceBucket bucket, Money amount, string reference)
     {
+        var current = bucket == BalanceBucket.Available ? AvailableBalance : HeldBalance;
+        var after = direction == LedgerDirection.Credit ? current + amount : current - amount;
+
+        if (bucket == BalanceBucket.Available)
+            AvailableBalance = after;
+        else
+            HeldBalance = after;
+
         var entry = new LedgerEntry
         {
             WalletId = WalletId,
             EntryType = type,
+            Direction = direction,
+            Bucket = bucket,
             Amount = amount,
+            BalanceAfter = after,
             ReferenceId = reference
         };
 
