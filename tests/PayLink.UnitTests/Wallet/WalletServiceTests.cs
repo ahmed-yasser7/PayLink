@@ -57,7 +57,7 @@ public class WalletServiceTests
         var result = await _service.HoldFundsAsync(HoldOf(352.50m));
 
         Assert.Equal(WalletOperationStatus.Succeeded, result.Status);
-        Assert.Single(result.LedgerEntryIds);
+        Assert.Equal(2, result.LedgerEntryIds.Count);
         var balance = await _service.GetBalanceAsync(TestWalletId);
         Assert.Equal(Egp(147.50m), balance!.Available);
         Assert.Equal(Egp(352.50m), balance.Held);

@@ -38,11 +38,11 @@ public class WalletService : IWalletService
         if (wallet.AvailableBalance < request.Total)
             return Rejected(WalletOperationStatus.InsufficientFunds);
 
-        var entry = wallet.HoldFunds(request.Total, request.PaymentReference);
+        var rows = wallet.HoldFunds(request.Total, request.PaymentReference);
 
         await _wallets.SaveChangesAsync();
 
-        return new WalletOperationResult(WalletOperationStatus.Succeeded, new[] { entry.EntryId });
+        return new WalletOperationResult(WalletOperationStatus.Succeeded, rows.Select(r => r.EntryId).ToList());
     }
 
     // Temporary: each of these gets its own test cycle next.
