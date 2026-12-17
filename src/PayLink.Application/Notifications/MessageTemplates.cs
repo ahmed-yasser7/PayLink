@@ -1,20 +1,28 @@
-using System.Globalization;
-
-using PayLink.Domain.Notifications;
+using PayLink.Application.Events;
+using PayLink.Domain.Payments;
 
 namespace PayLink.Application.Notifications;
 
 public static class MessageTemplates
 {
-    public static string Completed(PaymentCompletedEvent e)
+    // Returns null for states the customer is not told about.
+    public static string? For(PaymentStateChanged e)
     {
-        var total = e.TotalAmount.ToString("0.00", CultureInfo.InvariantCulture);
-        return $"Your payment {e.PaymentReference} of {total} EGP was completed.";
-    }
+        var reason = e.FailureReason ?? "no reason given";
 
-    public static string Failed(PaymentFailedEvent e)
-    {
-        return $"Your payment {e.PaymentReference} was not completed: {e.Reason}. " +
-               "Any money held for it will be returned to your wallet.";
+        return e.ToStatus switch
+        {
+            PaymentStatus.Completed =>
+                $"Your payment {e.PaymentReference} of {e.Total} was completed.",
+            PaymentStatus.Unknown =>
+                $"Your payment {e.PaymentReference} is being processed. We will let you know when it is confirmed.",
+            PaymentStatus.Rejected =>
+                $"Your payment {e.PaymentReference} was not accepted: {reason}. No money was taken.",
+            PaymentStatus.Failed =>
+                $"Your payment {e.PaymentReference} failed: {reason}. The held amount will be returned to your wallet.",
+            PaymentStatus.Refunded =>
+                $"Your payment {e.PaymentReference} was refunded: {reason}. The money is back in your wallet.",
+            _ => null
+        };
     }
 }
