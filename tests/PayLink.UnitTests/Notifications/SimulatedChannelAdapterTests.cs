@@ -9,7 +9,7 @@ public class SimulatedChannelAdapterTests
 {
     private static Notification CreateNotification() => new()
     {
-        PaymentId = Guid.NewGuid(),
+        PaymentId = 1,
         Channel = NotificationChannel.Sms,
         Recipient = "+20100000000",
         Message = "Your payment was completed"

@@ -2,8 +2,8 @@ namespace PayLink.Domain.Notifications;
 
 public class Notification
 {
-    public Guid NotificationId { get; init; } = Guid.NewGuid();
-    public Guid PaymentId { get; init; }
+    public long NotificationId { get; init; }
+    public long PaymentId { get; init; }
     public NotificationChannel Channel { get; init; }
     public string Recipient { get; init; } = "";
     public string Message { get; init; } = "";
