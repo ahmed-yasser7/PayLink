@@ -1,0 +1,1771 @@
+﻿===== src/PayLink.Application/Payments/DuplicatePaymentException.cs =====
+namespace PayLink.Application.Payments;
+
+/// <summary>
+/// Thrown when inserting a payment violates the (CustomerUserId, IdempotencyKey) uniqueness constraint.
+/// </summary>
+public sealed class DuplicatePaymentException : Exception
+{
+    public DuplicatePaymentException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}
+
+===== src/PayLink.Application/Payments/IPaymentRepository.cs =====
+using PayLink.Domain.Payments;
+
+namespace PayLink.Application.Payments;
+
+public interface IPaymentRepository
+{
+    Task<Payment?> GetByReferenceAsync(string reference, CancellationToken ct = default);
+    Task<Payment?> GetByIdempotencyKeyAsync(long customerUserId, string idempotencyKey, CancellationToken ct = default);
+    Task AddAsync(Payment payment, CancellationToken ct = default);
+    Task SaveChangesAsync(CancellationToken ct = default);
+}
+
+===== src/PayLink.Application/Payments/IPaymentResolver.cs =====
+namespace PayLink.Application.Payments;
+
+/// <summary>
+/// The ONLY way outside code can finish a payment that is waiting (Unknown, or Pending at the biller).
+/// Owned by B (Payment module). Used by:
+///   - Biller Integration: TopUpNet callbacks, Unknown retry results (A)
+///   - Reconciliation: settlement file results (A)
+/// Callers never change a payment directly (ADR-002). The Payment module applies the outcome through its
+/// state machine, so only the transitions in section 2.5 can happen.
+///
+/// Must be idempotent: a duplicate callback, retry or redelivered message for an already final payment
+/// returns AlreadyFinal, changes nothing, and is logged (hard case 6).
+/// </summary>
+public interface IPaymentResolver
+{
+    Task<ResolveResult> ResolveAsync(ResolvePaymentCommand command, CancellationToken ct = default);
+}
+
+public enum ResolutionOutcome
+{
+    BillerPaid,
+    BillerFailed
+}
+
+public enum ResolutionSource
+{
+    Callback,
+    StatusRetry,
+    Reconciliation
+}
+
+/// <param name="ExternalEventId">Biller's callback/event id when it has one; stored for duplicate detection and audit.</param>
+/// <param name="Reason">Customer-facing reason when the outcome is BillerFailed.</param>
+public sealed record ResolvePaymentCommand(
+    string PaymentReference,
+    ResolutionOutcome Outcome,
+    ResolutionSource Source,
+    string? ExternalEventId,
+    string? Reason);
+
+public enum ResolveStatus
+{
+    Applied,            // state changed (Unknown/SentToBiller -> Completed or Failed)
+    AlreadyFinal,       // payment already in a final state: ignored and logged
+    PaymentNotFound,
+    InvalidTransition   // state machine refused; logged for support
+}
+
+public sealed record ResolveResult(ResolveStatus Status);
+===== src/PayLink.Application/Payments/PaymentConcurrencyException.cs =====
+namespace PayLink.Application.Payments;
+
+/// <summary>
+/// Thrown when a concurrent modification conflicts with a saved payment's concurrency token.
+/// </summary>
+public sealed class PaymentConcurrencyException : Exception
+{
+    public PaymentConcurrencyException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
+}
+
+===== src/PayLink.Application/Payments/PaymentEvents.cs =====
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+namespace PayLink.Application.Events;
+
+/// <summary>
+/// Events are announcements of something that ALREADY happened (ADR-002).
+/// Rules:
+///  - Published only AFTER the state change is committed.
+///  - Consumers (Notifications, Audit, Reconciliation) must be idempotent: the same EventId can arrive twice
+///    (broker redelivery). Consumers remember processed EventIds and ignore repeats.
+///  - A consumer failure never rolls back or blocks the payment.
+///  - Events never carry passwords or full personal data.
+/// </summary>
+public interface IDomainEvent
+{
+    Guid EventId { get; }
+    DateTimeOffset OccurredAt { get; }
+}
+
+/// <summary>
+/// Published on EVERY payment state change. Consumers filter on ToStatus, for example:
+///   Notifications: Completed -> receipt; Failed/Refunded/Rejected -> failure message with FailureReason;
+///                  Unknown -> "being processed" message.
+/// </summary>
+/// <param name="FromStatus">Null for the first state (Initiated).</param>
+/// <param name="AgentUserId">Null when the customer paid directly.</param>
+/// <param name="FailureReason">Customer-facing reason for Rejected/Failed/Refunded; null otherwise.</param>
+public sealed record PaymentStateChanged(
+    Guid EventId,
+    DateTimeOffset OccurredAt,
+    string PaymentReference,
+    long PaymentId,
+    long CustomerUserId,
+    long? AgentUserId,
+    long ServiceId,
+    PaymentStatus? FromStatus,
+    PaymentStatus ToStatus,
+    Money BillAmount,
+    Money Fee,
+    Money Total,
+    string? FailureReason) : IDomainEvent;
+
+/// <summary>First an in-process implementation; later RabbitMQ for Notifications and Reconciliation (G8). Same interface.</summary>
+public interface IEventPublisher
+{
+    Task PublishAsync<TEvent>(TEvent domainEvent, CancellationToken ct = default) where TEvent : IDomainEvent;
+}
+
+public interface IEventHandler<in TEvent> where TEvent : IDomainEvent
+{
+    Task HandleAsync(TEvent domainEvent, CancellationToken ct = default);
+}
+===== src/PayLink.Domain/Common/Money.cs =====
+using System.Globalization;
+
+namespace PayLink.Domain.Common;
+
+/// <summary>
+/// Exact money amount in EGP. Always stored as decimal with 2 places (never float/double).
+/// Rounding rule: away from zero. Amounts are rounded when created and after every operation.
+/// ElectroCo API v2 uses piasters (1 EGP = 100 piasters); use FromPiasters/ToPiasters ONLY in that adapter.
+/// </summary>
+public readonly record struct Money : IComparable<Money>
+{
+    public decimal Amount { get; }
+    public string Currency => "EGP";
+
+    private Money(decimal amount) =>
+        Amount = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+
+    public static Money Zero => new(0m);
+    public static Money Egp(decimal amount) => new(amount);
+    public static Money FromPiasters(long piasters) => new(piasters / 100m);
+
+    public bool IsZero => Amount == 0m;
+    public bool IsNegative => Amount < 0m;
+
+    public long ToPiasters() => decimal.ToInt64(Amount * 100m);
+
+    /// <summary>rate is a fraction: 1.5% = 0.015, 40% = 0.40.</summary>
+    public Money Percent(decimal rate) => new(Amount * rate);
+
+    public static Money Min(Money a, Money b) => a <= b ? a : b;
+    public static Money Max(Money a, Money b) => a >= b ? a : b;
+
+    public static Money operator +(Money a, Money b) => new(a.Amount + b.Amount);
+    public static Money operator -(Money a, Money b) => new(a.Amount - b.Amount);
+    public static bool operator <(Money a, Money b) => a.Amount < b.Amount;
+    public static bool operator >(Money a, Money b) => a.Amount > b.Amount;
+    public static bool operator <=(Money a, Money b) => a.Amount <= b.Amount;
+    public static bool operator >=(Money a, Money b) => a.Amount >= b.Amount;
+
+    public int CompareTo(Money other) => Amount.CompareTo(other.Amount);
+
+    public override string ToString() =>
+        $"{Amount.ToString("F2", CultureInfo.InvariantCulture)} {Currency}";
+}
+===== src/PayLink.Domain/Notifications/PaymentEvents.cs =====
+namespace PayLink.Domain.Notifications;
+
+public record PaymentCompletedEvent(
+    string PaymentReference,
+    DateTimeOffset OccurredAt,
+    Guid PaymentId,
+    string CustomerPhone,
+    decimal TotalAmount) : DomainEvent(PaymentReference, OccurredAt);
+
+public record PaymentFailedEvent(
+    string PaymentReference,
+    DateTimeOffset OccurredAt,
+    Guid PaymentId,
+    string CustomerPhone,
+    string Reason) : DomainEvent(PaymentReference, OccurredAt);
+===== src/PayLink.Domain/Payments/Payment.cs =====
+using PayLink.Domain.Common;
+
+namespace PayLink.Domain.Payments;
+
+/// <summary>
+/// The Payment aggregate. It holds its current state and forwards every event to it (State pattern).
+/// Which transitions are allowed is decided by the state classes, exactly as in brief section 2.5.
+/// Time is passed in ("at") so tests control the clock.
+/// </summary>
+public sealed class Payment
+{
+    private readonly List<PaymentStatusHistory> _history = new();
+    private IPaymentState _state = new InitiatedState();
+
+    private Payment()
+    {
+        BillerCode = string.Empty;
+        Reference = string.Empty;
+        IdempotencyKey = string.Empty;
+    }
+
+    private Payment(
+        Guid id,
+        string reference,
+        long customerUserId,
+        string billerCode,
+        string idempotencyKey,
+        Money billAmount,
+        Money fee)
+    {
+        Id = id;
+        Reference = reference;
+        CustomerUserId = customerUserId;
+        BillerCode = billerCode;
+        IdempotencyKey = idempotencyKey;
+        BillAmount = billAmount;
+        Fee = fee;
+    }
+
+    public Guid Id { get; private set; }
+    public long CustomerUserId { get; private set; }
+    public string BillerCode { get; private set; }
+    public string Reference { get; private set; }
+    public string IdempotencyKey { get; private set; }
+    public Money BillAmount { get; private set; }
+    public Money Fee { get; private set; }
+    public Money Total => BillAmount + Fee;
+    public PaymentStatus Status => _state.Status;
+
+    private PaymentStatus PersistedStatus
+    {
+        get => _state.Status;
+        set => _state = StateFor(value);
+    }
+
+    /// <summary>One record per state change, starting with null -> Initiated. Refused or ignored events add nothing.</summary>
+    public IReadOnlyList<PaymentStatusHistory> History => _history;
+
+    /// <summary>Creates a payment in state Initiated.</summary>
+    public static Payment Create(
+        string reference,
+        long customerUserId,
+        string billerCode,
+        string idempotencyKey,
+        Money billAmount,
+        Money fee,
+        DateTimeOffset at)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reference);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(customerUserId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(billerCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+
+        var payment = new Payment(
+            Guid.NewGuid(),
+            reference,
+            customerUserId,
+            billerCode,
+            idempotencyKey,
+            billAmount,
+            fee);
+        payment._history.Add(new PaymentStatusHistory(null, PaymentStatus.Initiated, null, at));
+        return payment;
+    }
+
+    /// <summary>Initiated -> FundsHeld: fraud checks passed and the wallet hold succeeded.</summary>
+    public TransitionResult ApproveAndHoldFunds(DateTimeOffset at) => _state.ApproveAndHoldFunds(this, at);
+
+    /// <summary>Initiated -> Rejected: a fraud check failed or funds were insufficient.</summary>
+    public TransitionResult Reject(string reason, DateTimeOffset at) => _state.Reject(this, reason, at);
+
+    /// <summary>FundsHeld -> SentToBiller: the request was sent to the biller.</summary>
+    public TransitionResult SendToBiller(DateTimeOffset at) => _state.SendToBiller(this, at);
+
+    /// <summary>SentToBiller or Unknown -> Completed: the biller confirmed.</summary>
+    public TransitionResult ApplyBillerSuccess(DateTimeOffset at) => _state.ApplyBillerSuccess(this, at);
+
+    /// <summary>SentToBiller or Unknown -> Failed: the biller refused, or reconciliation found no payment.</summary>
+    public TransitionResult ApplyBillerRefusal(string reason, DateTimeOffset at) => _state.ApplyBillerRefusal(this, reason, at);
+
+    /// <summary>SentToBiller -> Unknown: no answer within the timeout. Money stays held.</summary>
+    public TransitionResult MarkUnknown(DateTimeOffset at) => _state.MarkUnknown(this, at);
+
+    /// <summary>Failed -> Refunded: the hold was released to the wallet.</summary>
+    public TransitionResult MarkRefunded(DateTimeOffset at) => _state.MarkRefunded(this, at);
+
+    /// <summary>Called only by the state classes, after they decide a transition is allowed.</summary>
+    internal void TransitionTo(IPaymentState next, string? reason, DateTimeOffset at)
+    {
+        _history.Add(new PaymentStatusHistory(_state.Status, next.Status, reason, at));
+        _state = next;
+    }
+
+    private static IPaymentState StateFor(PaymentStatus status) => status switch
+    {
+        PaymentStatus.Initiated => new InitiatedState(),
+        PaymentStatus.FundsHeld => new FundsHeldState(),
+        PaymentStatus.SentToBiller => new SentToBillerState(),
+        PaymentStatus.Unknown => new UnknownState(),
+        PaymentStatus.Completed => new CompletedState(),
+        PaymentStatus.Rejected => new RejectedState(),
+        PaymentStatus.Failed => new FailedState(),
+        PaymentStatus.Refunded => new RefundedState(),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown payment status.")
+    };
+}
+===== src/PayLink.Domain/Payments/PaymentStatus.cs =====
+namespace PayLink.Domain.Payments;
+
+/// <summary>
+/// The eight payment states of the life cycle (brief section 2.5). Exactly one at any time.
+/// Final states: Completed, Rejected, Refunded. Failed is not final (the hold must still be released).
+/// Allowed transitions are enforced ONLY by the Payment module's state machine.
+/// </summary>
+public enum PaymentStatus
+{
+    Initiated,
+    FundsHeld,
+    SentToBiller,
+    Unknown,
+    Completed,
+    Rejected,
+    Failed,
+    Refunded
+}
+===== src/PayLink.Domain/Payments/PaymentStatusHistory.cs =====
+namespace PayLink.Domain.Payments;
+
+/// <summary>
+/// One row of a payment's history: who moved from which state to which, when and why.
+/// Maps to the payment_status_history table (ADR-003: owned by Payment Processing).
+/// </summary>
+/// <param name="From">Null for the first state (Initiated), like PaymentStateChanged.FromStatus.</param>
+/// <param name="Reason">Customer-facing reason for Rejected/Failed; null otherwise.</param>
+public sealed record PaymentStatusHistory(
+    PaymentStatus? From,
+    PaymentStatus To,
+    string? Reason,
+    DateTimeOffset OccurredAt);
+===== src/PayLink.Infrastructure/DependencyInjection.cs =====
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+using PayLink.Infrastructure.Persistence;
+
+namespace PayLink.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddPersistence(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddDbContext<PayLinkDbContext>(o =>
+            o.UseSqlServer(config.GetConnectionString("Default"),
+                sql => sql.EnableRetryOnFailure()));
+        return services;
+    }
+}
+===== src/PayLink.Infrastructure/PayLink.Infrastructure.csproj =====
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\PayLink.Application\PayLink.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>
+
+===== src/PayLink.Infrastructure/Persistence/PayLinkDbContext.cs =====
+using Microsoft.EntityFrameworkCore;
+
+namespace PayLink.Infrastructure.Persistence;
+
+public class PayLinkDbContext(DbContextOptions<PayLinkDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        // Each member adds an IEntityTypeConfiguration<T> class; they are picked up here.
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(PayLinkDbContext).Assembly);
+    }
+}
+===== tests/PayLink.IntegrationTests/Billers/TopUpNetCallbackTests.cs =====
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using PayLink.Application.Payments;
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+
+using Xunit;
+
+namespace PayLink.IntegrationTests.Billers;
+
+public class TopUpNetCallbackTests
+{
+    private const string Endpoint = "/api/callbacks/topupnet";
+    private static readonly DateTimeOffset T0 = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+
+    private static (WebApplicationFactory<global::Program> Factory, HttpClient Client, FakePaymentResolver Resolver, CapturingLoggerProvider Logs) CreateHost()
+    {
+        var resolver = new FakePaymentResolver();
+        var logs = new CapturingLoggerProvider();
+
+        var factory = new WebApplicationFactory<global::Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                logging.AddProvider(logs);
+                logging.SetMinimumLevel(LogLevel.Trace);
+            });
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IPaymentResolver>(resolver);
+            });
+        });
+
+        var client = factory.CreateClient();
+        return (factory, client, resolver, logs);
+    }
+
+    private static Payment CreatePayment(string reference, PaymentStatus targetStatus)
+    {
+        var p = Payment.Create(reference, 1L, "TOPUPNET", $"idem-{reference}", Money.Egp(50m), Money.Egp(1m), T0);
+        switch (targetStatus)
+        {
+            case PaymentStatus.Initiated:
+                break;
+            case PaymentStatus.FundsHeld:
+                p.ApproveAndHoldFunds(T0);
+                break;
+            case PaymentStatus.SentToBiller:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                break;
+            case PaymentStatus.Completed:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerSuccess(T0);
+                break;
+            case PaymentStatus.Failed:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerRefusal("Prior failure", T0);
+                break;
+            case PaymentStatus.Refunded:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerRefusal("Prior failure", T0);
+                p.MarkRefunded(T0);
+                break;
+            case PaymentStatus.Rejected:
+                p.Reject("Rejected", T0);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(targetStatus));
+        }
+
+        return p;
+    }
+
+    [Fact]
+    public async Task Callback_Success_CompletesPayment_AndReturns200()
+    {
+        var (factory, client, resolver, _) = CreateHost();
+        using var _ = factory;
+        var payment = CreatePayment("PL-CB-001", PaymentStatus.SentToBiller);
+        resolver.Seed(payment);
+
+        var response = await client.PostAsJsonAsync(Endpoint, new
+        {
+            reference = "PL-CB-001",
+            status = "success",
+            transactionId = "TN-123456789",
+            reason = (string?)null
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PaymentStatus.Completed, payment.Status);
+        Assert.Single(resolver.Commands);
+        Assert.Equal(ResolutionOutcome.BillerPaid, resolver.Commands[0].Outcome);
+        Assert.Equal(ResolutionSource.Callback, resolver.Commands[0].Source);
+        Assert.Equal("TN-123456789", resolver.Commands[0].ExternalEventId);
+    }
+
+    [Fact] // Hard case 6
+    public async Task Callback_DuplicateSuccess_CompletesOnce_LogsDuplicateWithReference_AndReturns200()
+    {
+        var (factory, client, resolver, logs) = CreateHost();
+        using var _ = factory;
+        var payment = CreatePayment("PL-CB-DUP", PaymentStatus.SentToBiller);
+        resolver.Seed(payment);
+
+        var payload = new
+        {
+            reference = "PL-CB-DUP",
+            status = "success",
+            transactionId = "TN-DUP-001",
+            reason = (string?)null
+        };
+
+        var first = await client.PostAsJsonAsync(Endpoint, payload);
+        var second = await client.PostAsJsonAsync(Endpoint, payload);
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(PaymentStatus.Completed, payment.Status);
+        Assert.Equal(1, payment.History.Count(h => h.To == PaymentStatus.Completed));
+
+        var duplicateLog = logs.Entries.FirstOrDefault(e =>
+            e.Level == LogLevel.Information &&
+            e.HasStructuredValue("PaymentReference", "PL-CB-DUP") &&
+            e.Message.Contains("PL-CB-DUP", StringComparison.Ordinal));
+        Assert.NotNull(duplicateLog);
+    }
+
+    [Fact]
+    public async Task Callback_Failed_MarksPaymentFailed_AndFallsBackExternalEventIdToReference()
+    {
+        var (factory, client, resolver, _) = CreateHost();
+        using var _ = factory;
+        var payment = CreatePayment("PL-CB-FAIL", PaymentStatus.SentToBiller);
+        resolver.Seed(payment);
+
+        var response = await client.PostAsJsonAsync(Endpoint, new
+        {
+            reference = "PL-CB-FAIL",
+            status = "failed",
+            transactionId = (string?)null,
+            reason = "TN-REJECTED"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PaymentStatus.Failed, payment.Status);
+        Assert.Equal("TN-REJECTED", payment.History[^1].Reason);
+        Assert.Single(resolver.Commands);
+        Assert.Equal(ResolutionOutcome.BillerFailed, resolver.Commands[0].Outcome);
+        Assert.Equal("PL-CB-FAIL", resolver.Commands[0].ExternalEventId);
+    }
+
+    [Fact]
+    public async Task Callback_UnknownReference_Returns404SafeError_AndLogsWarning()
+    {
+        var (factory, client, _, logs) = CreateHost();
+        using var _ = factory;
+
+        var response = await client.PostAsJsonAsync(Endpoint, new
+        {
+            reference = "PL-UNKNOWN-999",
+            status = "success",
+            transactionId = "TN-999",
+            reason = (string?)null
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("not found", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
+
+        var warningLog = logs.Entries.FirstOrDefault(e =>
+            e.Level == LogLevel.Warning &&
+            e.HasStructuredValue("PaymentReference", "PL-UNKNOWN-999") &&
+            e.Message.Contains("PL-UNKNOWN-999", StringComparison.Ordinal));
+        Assert.NotNull(warningLog);
+    }
+
+    [Fact]
+    public async Task Callback_AlreadyFinalPayment_IsIgnored_LogsInformation_AndReturns200()
+    {
+        var (factory, client, resolver, logs) = CreateHost();
+        using var _ = factory;
+        var payment = CreatePayment("PL-CB-FINAL", PaymentStatus.Refunded);
+        resolver.Seed(payment);
+        var initialHistoryCount = payment.History.Count;
+
+        var response = await client.PostAsJsonAsync(Endpoint, new
+        {
+            reference = "PL-CB-FINAL",
+            status = "success",
+            transactionId = "TN-FINAL-1",
+            reason = (string?)null
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PaymentStatus.Refunded, payment.Status);
+        Assert.Equal(initialHistoryCount, payment.History.Count);
+
+        var infoLog = logs.Entries.FirstOrDefault(e =>
+            e.Level == LogLevel.Information &&
+            e.HasStructuredValue("PaymentReference", "PL-CB-FINAL") &&
+            e.Message.Contains("PL-CB-FINAL", StringComparison.Ordinal));
+        Assert.NotNull(infoLog);
+    }
+
+    [Fact]
+    public async Task Callback_InvalidTransition_IsIgnored_LogsWarning_AndReturns200()
+    {
+        var (factory, client, resolver, logs) = CreateHost();
+        using var _ = factory;
+        var payment = CreatePayment("PL-CB-INVALID", PaymentStatus.Failed);
+        resolver.Seed(payment);
+        var initialHistoryCount = payment.History.Count;
+
+        var response = await client.PostAsJsonAsync(Endpoint, new
+        {
+            reference = "PL-CB-INVALID",
+            status = "success",
+            transactionId = "TN-INV-1",
+            reason = (string?)null
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PaymentStatus.Failed, payment.Status);
+        Assert.Equal(initialHistoryCount, payment.History.Count);
+
+        var warningLog = logs.Entries.FirstOrDefault(e =>
+            e.Level == LogLevel.Warning &&
+            e.HasStructuredValue("PaymentReference", "PL-CB-INVALID") &&
+            e.Message.Contains("PL-CB-INVALID", StringComparison.Ordinal));
+        Assert.NotNull(warningLog);
+    }
+
+    [Theory]
+    [InlineData("""{"reference":"","status":"success"}""")]
+    [InlineData("""{"reference":"PL-1","status":"pending"}""")]
+    [InlineData("""{"reference":"PL-1","status":""}""")]
+    [InlineData("""{not-json""")]
+    public async Task Callback_InvalidBodyOrUnknownStatus_Returns400(string json)
+    {
+        var (factory, client, resolver, _) = CreateHost();
+        using var _ = factory;
+
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(Endpoint, content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(resolver.Commands);
+    }
+
+    private sealed class FakePaymentResolver : IPaymentResolver
+    {
+        private readonly ConcurrentDictionary<string, Payment> _payments = new(StringComparer.Ordinal);
+        public List<ResolvePaymentCommand> Commands { get; } = new();
+
+        public void Seed(Payment payment) => _payments[payment.Reference] = payment;
+
+        public Task<ResolveResult> ResolveAsync(ResolvePaymentCommand command, CancellationToken ct = default)
+        {
+            Commands.Add(command);
+
+            if (!_payments.TryGetValue(command.PaymentReference, out var payment))
+            {
+                return Task.FromResult(new ResolveResult(ResolveStatus.PaymentNotFound));
+            }
+
+            var transition = command.Outcome switch
+            {
+                ResolutionOutcome.BillerPaid => payment.ApplyBillerSuccess(DateTimeOffset.UtcNow),
+                ResolutionOutcome.BillerFailed => payment.ApplyBillerRefusal(command.Reason ?? "Biller refused", DateTimeOffset.UtcNow),
+                _ => throw new ArgumentOutOfRangeException(nameof(command))
+            };
+
+            var status = transition.Status switch
+            {
+                TransitionStatus.Applied => ResolveStatus.Applied,
+                TransitionStatus.AlreadyFinal => ResolveStatus.AlreadyFinal,
+                TransitionStatus.InvalidTransition => ResolveStatus.InvalidTransition,
+                _ => throw new ArgumentOutOfRangeException()
+            };
+
+            return Task.FromResult(new ResolveResult(status));
+        }
+    }
+
+    private sealed record LogEntry(
+        LogLevel Level,
+        string Category,
+        string Message,
+        IReadOnlyList<KeyValuePair<string, object?>> State)
+    {
+        public bool HasStructuredValue(string key, string expected) =>
+            State.Any(kv => kv.Key == key && string.Equals(kv.Value?.ToString(), expected, StringComparison.Ordinal));
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<LogEntry> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(categoryName, Entries);
+
+        public void Dispose() { }
+
+        private sealed class CapturingLogger(string category, ConcurrentQueue<LogEntry> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                var structured = state as IEnumerable<KeyValuePair<string, object?>>
+                    ?? Array.Empty<KeyValuePair<string, object?>>();
+                entries.Enqueue(new LogEntry(logLevel, category, formatter(state, exception), structured.ToArray()));
+            }
+        }
+    }
+}
+===== tests/PayLink.IntegrationTests/Payments/PaymentPersistenceIntegrationTests.cs =====
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+using PayLink.Application.Payments;
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+using PayLink.Infrastructure;
+using PayLink.Infrastructure.Persistence;
+
+namespace PayLink.IntegrationTests.Payments;
+
+public sealed class PaymentPersistenceFixture : IAsyncLifetime
+{
+    public string? ConnectionString { get; private set; }
+
+    public async Task InitializeAsync()
+    {
+        var baseCs = Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVarName);
+        if (string.IsNullOrWhiteSpace(baseCs))
+        {
+            return;
+        }
+
+        var builder = new SqlConnectionStringBuilder(baseCs)
+        {
+            InitialCatalog = $"PayLink_Test_{Guid.NewGuid():N}"
+        };
+        ConnectionString = builder.ConnectionString;
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PayLinkDbContext>();
+        await db.Database.MigrateAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ConnectionString))
+        {
+            return;
+        }
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PayLinkDbContext>();
+        await db.Database.EnsureDeletedAsync();
+    }
+
+    public AsyncServiceScope CreateScope()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = ConnectionString
+            })
+            .Build();
+
+        services.AddLogging();
+        services.AddPersistence(config);
+
+        var provider = services.BuildServiceProvider();
+        return provider.CreateAsyncScope();
+    }
+}
+
+public class PaymentPersistenceIntegrationTests(PaymentPersistenceFixture fixture)
+    : IClassFixture<PaymentPersistenceFixture>
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+
+    public static IEnumerable<object[]> AllStatuses() =>
+        Enum.GetValues<PaymentStatus>().Select(s => new object[] { s });
+
+    private static Payment CreateInStatus(string reference, long customerId, string idempotencyKey, PaymentStatus target)
+    {
+        var p = Payment.Create(reference, customerId, "ELECTROCO", idempotencyKey, Money.Egp(123.45m), Money.Egp(2.50m), T0);
+        switch (target)
+        {
+            case PaymentStatus.Initiated:
+                break;
+            case PaymentStatus.FundsHeld:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                break;
+            case PaymentStatus.SentToBiller:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                p.SendToBiller(T0.AddSeconds(2));
+                break;
+            case PaymentStatus.Unknown:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                p.SendToBiller(T0.AddSeconds(2));
+                p.MarkUnknown(T0.AddSeconds(3));
+                break;
+            case PaymentStatus.Completed:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                p.SendToBiller(T0.AddSeconds(2));
+                p.ApplyBillerSuccess(T0.AddSeconds(3));
+                break;
+            case PaymentStatus.Rejected:
+                p.Reject("Daily limit exceeded", T0.AddSeconds(1));
+                break;
+            case PaymentStatus.Failed:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                p.SendToBiller(T0.AddSeconds(2));
+                p.ApplyBillerRefusal("Biller refused", T0.AddSeconds(3));
+                break;
+            case PaymentStatus.Refunded:
+                p.ApproveAndHoldFunds(T0.AddSeconds(1));
+                p.SendToBiller(T0.AddSeconds(2));
+                p.ApplyBillerRefusal("Biller refused", T0.AddSeconds(3));
+                p.MarkRefunded(T0.AddSeconds(4));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(target));
+        }
+
+        return p;
+    }
+
+    [SqlServerTheory]
+    [MemberData(nameof(AllStatuses))]
+    public async Task RoundTrip_EveryStatus_RestoresStateFieldsAndHistory(PaymentStatus status)
+    {
+        var reference = $"PL-RT-{status}-{Guid.NewGuid():N}"[..24];
+        var idemKey = $"idem-{Guid.NewGuid():N}";
+        var created = CreateInStatus(reference, 101L, idemKey, status);
+
+        await using (var writeScope = fixture.CreateScope())
+        {
+            var repo = writeScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo.AddAsync(created);
+            await repo.SaveChangesAsync();
+        }
+
+        await using var readScope = fixture.CreateScope();
+        var readRepo = readScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        var loaded = await readRepo.GetByReferenceAsync(reference);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(created.Id, loaded.Id);
+        Assert.Equal(created.CustomerUserId, loaded.CustomerUserId);
+        Assert.Equal(created.BillerCode, loaded.BillerCode);
+        Assert.Equal(created.Reference, loaded.Reference);
+        Assert.Equal(created.IdempotencyKey, loaded.IdempotencyKey);
+        Assert.Equal(status, loaded.Status);
+        Assert.Equal(created.History.Count, loaded.History.Count);
+        for (var i = 0; i < created.History.Count; i++)
+        {
+            Assert.Equal(created.History[i], loaded.History[i]);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task RoundTrip_Money_TwoDecimals_PreservesExactValues()
+    {
+        var reference = $"PL-MNY-{Guid.NewGuid():N}"[..24];
+        var payment = Payment.Create(
+            reference,
+            102L,
+            "AQUACO",
+            $"idem-{Guid.NewGuid():N}",
+            Money.Egp(123.45m),
+            Money.Egp(19.99m),
+            T0);
+
+        await using (var writeScope = fixture.CreateScope())
+        {
+            var repo = writeScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo.AddAsync(payment);
+            await repo.SaveChangesAsync();
+        }
+
+        await using var readScope = fixture.CreateScope();
+        var readRepo = readScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        var loaded = await readRepo.GetByReferenceAsync(reference);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(123.45m, loaded.BillAmount.Amount);
+        Assert.Equal(19.99m, loaded.Fee.Amount);
+        Assert.Equal(143.44m, loaded.Total.Amount);
+        Assert.Equal("EGP", loaded.BillAmount.Currency);
+    }
+
+    [SqlServerFact]
+    public async Task History_EqualTimestamps_PreservesOrderBySequence()
+    {
+        var reference = $"PL-SEQ-{Guid.NewGuid():N}"[..24];
+        var payment = Payment.Create(reference, 103L, "TOPUPNET", $"idem-{Guid.NewGuid():N}", Money.Egp(50m), Money.Egp(1m), T0);
+        payment.ApproveAndHoldFunds(T0);
+        payment.SendToBiller(T0);
+        payment.ApplyBillerSuccess(T0);
+
+        await using (var writeScope = fixture.CreateScope())
+        {
+            var repo = writeScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo.AddAsync(payment);
+            await repo.SaveChangesAsync();
+        }
+
+        await using var readScope = fixture.CreateScope();
+        var readRepo = readScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        var loaded = await readRepo.GetByReferenceAsync(reference);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(
+            new[] { PaymentStatus.Initiated, PaymentStatus.FundsHeld, PaymentStatus.SentToBiller, PaymentStatus.Completed },
+            loaded.History.Select(h => h.To));
+    }
+
+    [SqlServerFact]
+    public async Task DuplicateReference_IsRejectedByDatabase()
+    {
+        var reference = $"PL-DUPREF-{Guid.NewGuid():N}"[..24];
+        var first = Payment.Create(reference, 201L, "ELECTROCO", $"idem-1-{Guid.NewGuid():N}", Money.Egp(10m), Money.Egp(2.50m), T0);
+        var second = Payment.Create(reference, 202L, "ELECTROCO", $"idem-2-{Guid.NewGuid():N}", Money.Egp(10m), Money.Egp(2.50m), T0);
+
+        await using (var scope1 = fixture.CreateScope())
+        {
+            var repo1 = scope1.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo1.AddAsync(first);
+            await repo1.SaveChangesAsync();
+        }
+
+        await using var scope2 = fixture.CreateScope();
+        var repo2 = scope2.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        await repo2.AddAsync(second);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => repo2.SaveChangesAsync());
+    }
+
+    [SqlServerFact]
+    public async Task DuplicateIdempotencyKey_SameCustomerRejected_DifferentCustomerAllowed()
+    {
+        var sharedKey = $"idem-shared-{Guid.NewGuid():N}";
+        var first = Payment.Create($"PL-ID1-{Guid.NewGuid():N}"[..24], 301L, "AQUACO", sharedKey, Money.Egp(20m), Money.Egp(2.50m), T0);
+        var sameCustomer = Payment.Create($"PL-ID2-{Guid.NewGuid():N}"[..24], 301L, "AQUACO", sharedKey, Money.Egp(20m), Money.Egp(2.50m), T0);
+        var otherCustomer = Payment.Create($"PL-ID3-{Guid.NewGuid():N}"[..24], 302L, "AQUACO", sharedKey, Money.Egp(20m), Money.Egp(2.50m), T0);
+
+        await using (var scope1 = fixture.CreateScope())
+        {
+            var repo1 = scope1.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo1.AddAsync(first);
+            await repo1.SaveChangesAsync();
+        }
+
+        await using (var scope2 = fixture.CreateScope())
+        {
+            var repo2 = scope2.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo2.AddAsync(sameCustomer);
+            await Assert.ThrowsAsync<DuplicatePaymentException>(() => repo2.SaveChangesAsync());
+        }
+
+        await using var scope3 = fixture.CreateScope();
+        var repo3 = scope3.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        await repo3.AddAsync(otherCustomer);
+        await repo3.SaveChangesAsync();
+
+        var loaded = await repo3.GetByIdempotencyKeyAsync(302L, sharedKey);
+        Assert.NotNull(loaded);
+        Assert.Equal(otherCustomer.Reference, loaded.Reference);
+    }
+
+    [SqlServerFact]
+    public async Task ConcurrentUpdate_TwoContexts_SecondThrowsPaymentConcurrencyException()
+    {
+        var reference = $"PL-CONC-{Guid.NewGuid():N}"[..24];
+        var initial = CreateInStatus(reference, 401L, $"idem-{Guid.NewGuid():N}", PaymentStatus.SentToBiller);
+
+        await using (var seedScope = fixture.CreateScope())
+        {
+            var seedRepo = seedScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await seedRepo.AddAsync(initial);
+            await seedRepo.SaveChangesAsync();
+        }
+
+        await using var scope1 = fixture.CreateScope();
+        await using var scope2 = fixture.CreateScope();
+        var repo1 = scope1.ServiceProvider.GetRequiredService<IPaymentRepository>();
+        var repo2 = scope2.ServiceProvider.GetRequiredService<IPaymentRepository>();
+
+        var p1 = await repo1.GetByReferenceAsync(reference);
+        var p2 = await repo2.GetByReferenceAsync(reference);
+        Assert.NotNull(p1);
+        Assert.NotNull(p2);
+
+        p1.ApplyBillerSuccess(T0.AddMinutes(1));
+        await repo1.SaveChangesAsync();
+
+        p2.ApplyBillerRefusal("Timed out", T0.AddMinutes(2));
+        await Assert.ThrowsAsync<PaymentConcurrencyException>(() => repo2.SaveChangesAsync());
+    }
+
+    [SqlServerFact]
+    public async Task Resolver_EndToEnd_HandlesAppliedAlreadyFinalNotFoundInvalidAndParallel()
+    {
+        var refApplied = $"PL-RA-{Guid.NewGuid():N}"[..24];
+        var refInvalid = $"PL-RI-{Guid.NewGuid():N}"[..24];
+        var refParallel = $"PL-RP-{Guid.NewGuid():N}"[..24];
+
+        await using (var seedScope = fixture.CreateScope())
+        {
+            var repo = seedScope.ServiceProvider.GetRequiredService<IPaymentRepository>();
+            await repo.AddAsync(CreateInStatus(refApplied, 501L, $"idem-1-{Guid.NewGuid():N}", PaymentStatus.SentToBiller));
+            await repo.AddAsync(CreateInStatus(refInvalid, 502L, $"idem-2-{Guid.NewGuid():N}", PaymentStatus.FundsHeld));
+            await repo.AddAsync(CreateInStatus(refParallel, 503L, $"idem-3-{Guid.NewGuid():N}", PaymentStatus.Unknown));
+            await repo.SaveChangesAsync();
+        }
+
+        await using (var scope = fixture.CreateScope())
+        {
+            var resolver = scope.ServiceProvider.GetRequiredService<IPaymentResolver>();
+
+            var applied = await resolver.ResolveAsync(new ResolvePaymentCommand(refApplied, ResolutionOutcome.BillerPaid, ResolutionSource.Callback, "EXT-1", null));
+            var alreadyFinal = await resolver.ResolveAsync(new ResolvePaymentCommand(refApplied, ResolutionOutcome.BillerPaid, ResolutionSource.Callback, "EXT-1", null));
+            var notFound = await resolver.ResolveAsync(new ResolvePaymentCommand("PL-NO-SUCH-REF", ResolutionOutcome.BillerPaid, ResolutionSource.Callback, null, null));
+            var invalid = await resolver.ResolveAsync(new ResolvePaymentCommand(refInvalid, ResolutionOutcome.BillerPaid, ResolutionSource.StatusRetry, null, null));
+
+            Assert.Equal(ResolveStatus.Applied, applied.Status);
+            Assert.Equal(ResolveStatus.AlreadyFinal, alreadyFinal.Status);
+            Assert.Equal(ResolveStatus.PaymentNotFound, notFound.Status);
+            Assert.Equal(ResolveStatus.InvalidTransition, invalid.Status);
+        }
+
+        await using var parScope1 = fixture.CreateScope();
+        await using var parScope2 = fixture.CreateScope();
+        var parResolver1 = parScope1.ServiceProvider.GetRequiredService<IPaymentResolver>();
+        var parResolver2 = parScope2.ServiceProvider.GetRequiredService<IPaymentResolver>();
+        var parCmd = new ResolvePaymentCommand(refParallel, ResolutionOutcome.BillerPaid, ResolutionSource.Callback, "EXT-PAR", null);
+
+        var parResults = await Task.WhenAll(
+            Task.Run(() => parResolver1.ResolveAsync(parCmd)),
+            Task.Run(() => parResolver2.ResolveAsync(parCmd)));
+
+        Assert.Single(parResults, r => r.Status == ResolveStatus.Applied);
+        Assert.Single(parResults, r => r.Status == ResolveStatus.AlreadyFinal);
+    }
+}
+
+===== tests/PayLink.IntegrationTests/Payments/SqlServerFactAttribute.cs =====
+namespace PayLink.IntegrationTests.Payments;
+
+public sealed class SqlServerFactAttribute : FactAttribute
+{
+    public const string EnvVarName = "PAYLINK_TEST_CONNECTION_STRING";
+
+    public SqlServerFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EnvVarName)))
+        {
+            Skip = $"Skipped: set {EnvVarName} to run SQL Server integration tests.";
+        }
+    }
+}
+
+public sealed class SqlServerTheoryAttribute : TheoryAttribute
+{
+    public SqlServerTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVarName)))
+        {
+            Skip = $"Skipped: set {SqlServerFactAttribute.EnvVarName} to run SQL Server integration tests.";
+        }
+    }
+}
+
+===== tests/PayLink.UnitTests/Payments/PaymentPersistenceModelTests.cs =====
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+using PayLink.Application.Payments;
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+using PayLink.Infrastructure;
+using PayLink.Infrastructure.Persistence;
+
+namespace PayLink.UnitTests.Payments;
+
+public class PaymentPersistenceModelTests
+{
+    private static PayLinkDbContext CreateModelOnlyContext()
+    {
+        var options = new DbContextOptionsBuilder<PayLinkDbContext>()
+            .UseSqlServer("Server=localhost,1433;Database=PayLinkModelTest;TrustServerCertificate=True")
+            .Options;
+        return new PayLinkDbContext(options);
+    }
+
+    [Fact]
+    public void Payment_Create_SetsIdsBillerCodeAndIdempotencyKey()
+    {
+        var at = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+
+        var payment = Payment.Create(
+            "PL-1001",
+            42L,
+            "ELECTROCO",
+            "idem-1001",
+            Money.Egp(123.45m),
+            Money.Egp(2.50m),
+            at);
+
+        Assert.NotEqual(Guid.Empty, payment.Id);
+        Assert.Equal("PL-1001", payment.Reference);
+        Assert.Equal(42L, payment.CustomerUserId);
+        Assert.Equal("ELECTROCO", payment.BillerCode);
+        Assert.Equal("idem-1001", payment.IdempotencyKey);
+        Assert.Equal(Money.Egp(123.45m), payment.BillAmount);
+        Assert.Equal(Money.Egp(2.50m), payment.Fee);
+        Assert.Equal(Money.Egp(125.95m), payment.Total);
+        Assert.Equal(PaymentStatus.Initiated, payment.Status);
+    }
+
+    [Fact]
+    public void EfModel_MapsPayment_WithSnakeCaseNamesDecimalMoneyStatusStringAndRowVersion()
+    {
+        using var db = CreateModelOnlyContext();
+        var entity = db.Model.FindEntityType(typeof(Payment));
+
+        Assert.NotNull(entity);
+        Assert.Equal("payment", entity.GetTableName());
+
+        var pk = entity.FindPrimaryKey();
+        Assert.NotNull(pk);
+        var idProp = Assert.Single(pk.Properties);
+        Assert.Equal("payment_id", idProp.GetColumnName());
+        Assert.Equal(typeof(Guid), idProp.ClrType);
+
+        Assert.Equal("customer_id", entity.FindProperty(nameof(Payment.CustomerUserId))?.GetColumnName());
+        Assert.Equal("biller_code", entity.FindProperty(nameof(Payment.BillerCode))?.GetColumnName());
+        Assert.Equal("reference_no", entity.FindProperty(nameof(Payment.Reference))?.GetColumnName());
+        Assert.Equal("idempotency_key", entity.FindProperty(nameof(Payment.IdempotencyKey))?.GetColumnName());
+
+        var billAmount = entity.FindProperty(nameof(Payment.BillAmount));
+        var fee = entity.FindProperty(nameof(Payment.Fee));
+        Assert.Equal("amount", billAmount?.GetColumnName());
+        Assert.Equal("decimal(18,2)", billAmount?.GetColumnType());
+        Assert.Equal("fee_amount", fee?.GetColumnName());
+        Assert.Equal("decimal(18,2)", fee?.GetColumnType());
+
+        Assert.Null(entity.FindProperty(nameof(Payment.Total)));
+        Assert.Null(entity.FindProperty(nameof(Payment.Status)));
+
+        var persistedStatus = entity.FindProperty("PersistedStatus");
+        Assert.NotNull(persistedStatus);
+        Assert.Equal("status", persistedStatus.GetColumnName());
+        Assert.Equal(32, persistedStatus.GetMaxLength());
+        Assert.Equal(typeof(string), persistedStatus.FindTypeMapping()?.ClrType);
+
+        var rowVersion = entity.FindProperty("RowVersion");
+        Assert.NotNull(rowVersion);
+        Assert.Equal("row_version", rowVersion.GetColumnName());
+        Assert.Equal(typeof(byte[]), rowVersion.ClrType);
+        Assert.True(rowVersion.IsConcurrencyToken);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, rowVersion.ValueGenerated);
+    }
+
+    [Fact]
+    public void EfModel_HasUniqueIndexes_OnReference_AndCustomerIdempotencyKey()
+    {
+        using var db = CreateModelOnlyContext();
+        var entity = db.Model.FindEntityType(typeof(Payment));
+        Assert.NotNull(entity);
+
+        var refIndex = entity.GetIndexes()
+            .FirstOrDefault(i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(Payment.Reference) }));
+        Assert.NotNull(refIndex);
+
+        var idemIndex = entity.GetIndexes()
+            .FirstOrDefault(i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(Payment.CustomerUserId), nameof(Payment.IdempotencyKey) }));
+        Assert.NotNull(idemIndex);
+    }
+
+    [Fact]
+    public void EfModel_MapsPaymentStatusHistory_WithShadowPkFkAndUniqueSequence()
+    {
+        using var db = CreateModelOnlyContext();
+        var entity = db.Model.FindEntityType(typeof(PaymentStatusHistory));
+
+        Assert.NotNull(entity);
+        Assert.Equal("payment_status_history", entity.GetTableName());
+
+        var pk = entity.FindPrimaryKey();
+        Assert.NotNull(pk);
+        var idProp = Assert.Single(pk.Properties);
+        Assert.Equal("history_id", idProp.GetColumnName());
+        Assert.Equal(typeof(Guid), idProp.ClrType);
+        Assert.True(idProp.IsShadowProperty());
+
+        var fkProp = entity.FindProperty("PaymentId");
+        Assert.NotNull(fkProp);
+        Assert.Equal("payment_id", fkProp.GetColumnName());
+        Assert.Equal(typeof(Guid), fkProp.ClrType);
+        Assert.True(fkProp.IsShadowProperty());
+
+        var seqProp = entity.FindProperty("Sequence");
+        Assert.NotNull(seqProp);
+        Assert.Equal("sequence", seqProp.GetColumnName());
+        Assert.Equal(typeof(int), seqProp.ClrType);
+        Assert.True(seqProp.IsShadowProperty());
+
+        var seqIndex = entity.GetIndexes()
+            .FirstOrDefault(i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { "PaymentId", "Sequence" }));
+        Assert.NotNull(seqIndex);
+
+        Assert.Equal("from_status", entity.FindProperty(nameof(PaymentStatusHistory.From))?.GetColumnName());
+        Assert.Equal("to_status", entity.FindProperty(nameof(PaymentStatusHistory.To))?.GetColumnName());
+        Assert.Equal("reason", entity.FindProperty(nameof(PaymentStatusHistory.Reason))?.GetColumnName());
+        Assert.Equal("changed_at", entity.FindProperty(nameof(PaymentStatusHistory.OccurredAt))?.GetColumnName());
+    }
+
+    [Fact]
+    public void AddPersistence_RegistersPaymentRepositoryAndResolver()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = "Server=localhost,1433;Database=PayLinkTest;TrustServerCertificate=True"
+            })
+            .Build();
+
+        services.AddLogging();
+        services.AddPersistence(config);
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IPaymentRepository>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IPaymentResolver>());
+    }
+}
+
+===== tests/PayLink.UnitTests/Payments/PaymentResolverTests.cs =====
+using System.Collections.Concurrent;
+
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using PayLink.Application.Payments;
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+using PayLink.Infrastructure;
+
+namespace PayLink.UnitTests.Payments;
+
+public class PaymentResolverTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset T1 = T0.AddMinutes(2);
+
+    private static (IPaymentResolver Resolver, FakePaymentRepository Repo, CapturingLoggerProvider Logs) CreateSut(
+        FakePaymentRepository? repo = null)
+    {
+        repo ??= new FakePaymentRepository();
+        var logs = new CapturingLoggerProvider();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = "Server=localhost,1433;Database=PayLinkUnitTest;TrustServerCertificate=True"
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging(b =>
+        {
+            b.ClearProviders();
+            b.AddProvider(logs);
+            b.SetMinimumLevel(LogLevel.Trace);
+        });
+        services.AddPersistence(config);
+        services.AddScoped<IPaymentRepository>(_ => repo);
+        services.AddSingleton<TimeProvider>(new FixedTimeProvider(T1));
+
+        var provider = services.BuildServiceProvider();
+        var scope = provider.CreateScope();
+        return (scope.ServiceProvider.GetRequiredService<IPaymentResolver>(), repo, logs);
+    }
+
+    private static Payment CreatePaymentInState(string reference, PaymentStatus status)
+    {
+        var payment = Payment.Create(reference, 1L, "TOPUPNET", $"idem-{reference}", Money.Egp(100m), Money.Egp(1.50m), T0);
+        switch (status)
+        {
+            case PaymentStatus.Initiated:
+                break;
+            case PaymentStatus.FundsHeld:
+                payment.ApproveAndHoldFunds(T0);
+                break;
+            case PaymentStatus.SentToBiller:
+                payment.ApproveAndHoldFunds(T0);
+                payment.SendToBiller(T0);
+                break;
+            case PaymentStatus.Unknown:
+                payment.ApproveAndHoldFunds(T0);
+                payment.SendToBiller(T0);
+                payment.MarkUnknown(T0);
+                break;
+            case PaymentStatus.Completed:
+                payment.ApproveAndHoldFunds(T0);
+                payment.SendToBiller(T0);
+                payment.ApplyBillerSuccess(T0);
+                break;
+            case PaymentStatus.Failed:
+                payment.ApproveAndHoldFunds(T0);
+                payment.SendToBiller(T0);
+                payment.ApplyBillerRefusal("Prior refusal", T0);
+                break;
+            case PaymentStatus.Rejected:
+                payment.Reject("Rejected", T0);
+                break;
+            case PaymentStatus.Refunded:
+                payment.ApproveAndHoldFunds(T0);
+                payment.SendToBiller(T0);
+                payment.ApplyBillerRefusal("Prior refusal", T0);
+                payment.MarkRefunded(T0);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(status));
+        }
+        return payment;
+    }
+
+    [Theory]
+    [InlineData(PaymentStatus.SentToBiller)]
+    [InlineData(PaymentStatus.Unknown)]
+    public async Task ResolveAsync_BillerPaid_AppliesTransitionAndSaves(PaymentStatus initial)
+    {
+        var (resolver, repo, logs) = CreateSut();
+        var payment = CreatePaymentInState("PL-RES-1", initial);
+        repo.Seed(payment);
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-RES-1",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.Callback,
+            "EXT-1",
+            null));
+
+        Assert.Equal(ResolveStatus.Applied, result.Status);
+        Assert.Equal(PaymentStatus.Completed, payment.Status);
+        Assert.Equal(T1, payment.History[^1].OccurredAt);
+        Assert.Equal(1, repo.SaveCount);
+        Assert.Contains(logs.Entries, e => e.HasStructuredReference("PL-RES-1"));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_BillerFailed_RecordsReasonAndSaves()
+    {
+        var (resolver, repo, logs) = CreateSut();
+        var payment = CreatePaymentInState("PL-RES-2", PaymentStatus.Unknown);
+        repo.Seed(payment);
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-RES-2",
+            ResolutionOutcome.BillerFailed,
+            ResolutionSource.Reconciliation,
+            null,
+            "Settlement missing"));
+
+        Assert.Equal(ResolveStatus.Applied, result.Status);
+        Assert.Equal(PaymentStatus.Failed, payment.Status);
+        Assert.Equal("Settlement missing", payment.History[^1].Reason);
+        Assert.Equal(1, repo.SaveCount);
+        Assert.Contains(logs.Entries, e => e.HasStructuredReference("PL-RES-2"));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_UnknownReference_ReturnsPaymentNotFoundAndLogsWarning()
+    {
+        var (resolver, repo, logs) = CreateSut();
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-MISSING",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.Callback,
+            "EXT-404",
+            null));
+
+        Assert.Equal(ResolveStatus.PaymentNotFound, result.Status);
+        Assert.Equal(0, repo.SaveCount);
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.HasStructuredReference("PL-MISSING"));
+    }
+
+    [Theory]
+    [InlineData(PaymentStatus.Completed)]
+    [InlineData(PaymentStatus.Rejected)]
+    [InlineData(PaymentStatus.Refunded)]
+    public async Task ResolveAsync_AlreadyFinal_ReturnsAlreadyFinalWithoutSaving(PaymentStatus finalStatus)
+    {
+        var (resolver, repo, logs) = CreateSut();
+        var payment = CreatePaymentInState("PL-FINAL", finalStatus);
+        repo.Seed(payment);
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-FINAL",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.Callback,
+            "EXT-FIN",
+            null));
+
+        Assert.Equal(ResolveStatus.AlreadyFinal, result.Status);
+        Assert.Equal(0, repo.SaveCount);
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Information && e.HasStructuredReference("PL-FINAL"));
+    }
+
+    [Theory]
+    [InlineData(PaymentStatus.Initiated)]
+    [InlineData(PaymentStatus.FundsHeld)]
+    [InlineData(PaymentStatus.Failed)]
+    public async Task ResolveAsync_InvalidTransition_ReturnsInvalidTransitionWithoutSaving(PaymentStatus initial)
+    {
+        var (resolver, repo, logs) = CreateSut();
+        var payment = CreatePaymentInState("PL-INV", initial);
+        repo.Seed(payment);
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-INV",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.StatusRetry,
+            null,
+            null));
+
+        Assert.Equal(ResolveStatus.InvalidTransition, result.Status);
+        Assert.Equal(0, repo.SaveCount);
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Warning && e.HasStructuredReference("PL-INV"));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_OnConcurrencyConflictOnce_ReloadsAndReturnsAlreadyFinal()
+    {
+        var repo = new FakePaymentRepository();
+        var stale = CreatePaymentInState("PL-CONC", PaymentStatus.SentToBiller);
+        var winner = CreatePaymentInState("PL-CONC", PaymentStatus.Completed);
+
+        repo.QueueLoad(stale);
+        repo.QueueSaveException(new PaymentConcurrencyException("Conflict"));
+        repo.QueueLoad(winner);
+
+        var (resolver, _, logs) = CreateSut(repo);
+
+        var result = await resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-CONC",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.Callback,
+            "EXT-C1",
+            null));
+
+        Assert.Equal(ResolveStatus.AlreadyFinal, result.Status);
+        Assert.Contains(logs.Entries, e => e.HasStructuredReference("PL-CONC"));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_OnRepeatedConcurrencyConflict_DoesNotSwallowException()
+    {
+        var repo = new FakePaymentRepository();
+        repo.QueueLoad(CreatePaymentInState("PL-CONC-FAIL", PaymentStatus.SentToBiller));
+        repo.QueueSaveException(new PaymentConcurrencyException("Conflict 1"));
+        repo.QueueLoad(CreatePaymentInState("PL-CONC-FAIL", PaymentStatus.SentToBiller));
+        repo.QueueSaveException(new PaymentConcurrencyException("Conflict 2"));
+
+        var (resolver, _, _) = CreateSut(repo);
+
+        await Assert.ThrowsAsync<PaymentConcurrencyException>(() => resolver.ResolveAsync(new ResolvePaymentCommand(
+            "PL-CONC-FAIL",
+            ResolutionOutcome.BillerPaid,
+            ResolutionSource.Callback,
+            "EXT-C2",
+            null)));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_TwoParallelResolves_YieldExactlyOneAppliedAndOneAlreadyFinal()
+    {
+        var repo = new FakePaymentRepository();
+        var barrier = new Barrier(2);
+        repo.Seed(CreatePaymentInState("PL-PAR", PaymentStatus.SentToBiller));
+        repo.OnBeforeSave = () => barrier.SignalAndWait(TimeSpan.FromSeconds(5));
+
+        var (resolver1, _, _) = CreateSut(repo);
+        var (resolver2, _, _) = CreateSut(repo);
+
+        var cmd = new ResolvePaymentCommand("PL-PAR", ResolutionOutcome.BillerPaid, ResolutionSource.Callback, "EXT-P", null);
+        var results = await Task.WhenAll(
+            Task.Run(() => resolver1.ResolveAsync(cmd)),
+            Task.Run(() => resolver2.ResolveAsync(cmd)));
+
+        Assert.Single(results, r => r.Status == ResolveStatus.Applied);
+        Assert.Single(results, r => r.Status == ResolveStatus.AlreadyFinal);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class FakePaymentRepository : IPaymentRepository
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<string, (Payment Payment, int Version)> _store = new(StringComparer.Ordinal);
+        private readonly Queue<Payment> _queuedLoads = new();
+        private readonly Queue<Exception> _queuedSaveExceptions = new();
+        private readonly Dictionary<Payment, int> _loadedVersions = new(ReferenceEqualityComparer.Instance);
+
+        public int SaveCount { get; private set; }
+        public Action? OnBeforeSave { get; set; }
+
+        public void Seed(Payment payment)
+        {
+            lock (_gate)
+            {
+                _store[payment.Reference] = (CloneAtStatus(payment), 1);
+            }
+        }
+
+        public void QueueLoad(Payment payment)
+        {
+            lock (_gate)
+            {
+                _queuedLoads.Enqueue(payment);
+            }
+        }
+
+        public void QueueSaveException(Exception ex)
+        {
+            lock (_gate)
+            {
+                _queuedSaveExceptions.Enqueue(ex);
+            }
+        }
+
+        public Task<Payment?> GetByReferenceAsync(string reference, CancellationToken ct = default)
+        {
+            lock (_gate)
+            {
+                if (_queuedLoads.Count > 0)
+                {
+                    return Task.FromResult<Payment?>(_queuedLoads.Dequeue());
+                }
+
+                if (!_store.TryGetValue(reference, out var entry))
+                {
+                    return Task.FromResult<Payment?>(null);
+                }
+
+                var copy = CloneAtStatus(entry.Payment);
+                _loadedVersions[copy] = entry.Version;
+                return Task.FromResult<Payment?>(copy);
+            }
+        }
+
+        public Task<Payment?> GetByIdempotencyKeyAsync(long customerUserId, string idempotencyKey, CancellationToken ct = default) =>
+            Task.FromResult<Payment?>(null);
+
+        public Task AddAsync(Payment payment, CancellationToken ct = default)
+        {
+            lock (_gate)
+            {
+                _store[payment.Reference] = (payment, 1);
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task SaveChangesAsync(CancellationToken ct = default)
+        {
+            OnBeforeSave?.Invoke();
+
+            lock (_gate)
+            {
+                if (_queuedSaveExceptions.Count > 0)
+                {
+                    throw _queuedSaveExceptions.Dequeue();
+                }
+
+                foreach (var kv in _loadedVersions.ToList())
+                {
+                    var tracked = kv.Key;
+                    if (_store.TryGetValue(tracked.Reference, out var current) && tracked.Status != current.Payment.Status)
+                    {
+                        if (kv.Value != current.Version)
+                        {
+                            _loadedVersions.Remove(tracked);
+                            throw new PaymentConcurrencyException("Simulated concurrency conflict.");
+                        }
+
+                        _store[tracked.Reference] = (CloneAtStatus(tracked), current.Version + 1);
+                        SaveCount++;
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        private static Payment CloneAtStatus(Payment source) => CreatePaymentInState(source.Reference, source.Status);
+    }
+
+    private sealed record LogEntry(LogLevel Level, IReadOnlyList<KeyValuePair<string, object?>> State)
+    {
+        public bool HasStructuredReference(string reference) =>
+            State.Any(kv => kv.Key == "PaymentReference" && string.Equals(kv.Value?.ToString(), reference, StringComparison.Ordinal));
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<LogEntry> Entries { get; } = new();
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(Entries);
+        public void Dispose() { }
+
+        private sealed class CapturingLogger(ConcurrentQueue<LogEntry> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                var pairs = state as IEnumerable<KeyValuePair<string, object?>> ?? Array.Empty<KeyValuePair<string, object?>>();
+                entries.Enqueue(new LogEntry(logLevel, pairs.ToArray()));
+            }
+        }
+    }
+}
+
+===== tests/PayLink.UnitTests/Payments/PaymentScenarios.cs =====
+using PayLink.Domain.Common;
+using PayLink.Domain.Payments;
+
+namespace PayLink.Domain.Tests;
+
+/// <summary>The 7 events a Payment accepts, so a test can name an event as data.</summary>
+public enum PaymentEvent
+{
+    ApproveAndHoldFunds,
+    Reject,
+    SendToBiller,
+    ApplyBillerSuccess,
+    ApplyBillerRefusal,
+    MarkUnknown,
+    MarkRefunded
+}
+
+/// <summary>Shared by the Group 2 to 5 payment tests: build a payment in any state and fire any event.</summary>
+internal static class PaymentScenarios
+{
+    public static readonly DateTimeOffset T0 = new(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+
+    public static Payment NewPayment() =>
+        Payment.Create("PL-0001", 1L, "ELECTROCO", "idem-PL-0001", Money.Egp(350m), Money.Egp(2.50m), T0);
+
+    /// <summary>Walks a new payment along the legal path to the requested state.</summary>
+    public static Payment Reach(PaymentStatus target)
+    {
+        var p = NewPayment();
+        switch (target)
+        {
+            case PaymentStatus.Initiated:
+                break;
+            case PaymentStatus.Rejected:
+                p.Reject("Daily limit exceeded", T0);
+                break;
+            case PaymentStatus.FundsHeld:
+                p.ApproveAndHoldFunds(T0);
+                break;
+            case PaymentStatus.SentToBiller:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                break;
+            case PaymentStatus.Completed:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerSuccess(T0);
+                break;
+            case PaymentStatus.Unknown:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.MarkUnknown(T0);
+                break;
+            case PaymentStatus.Failed:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerRefusal("Biller refused", T0);
+                break;
+            case PaymentStatus.Refunded:
+                p.ApproveAndHoldFunds(T0);
+                p.SendToBiller(T0);
+                p.ApplyBillerRefusal("Biller refused", T0);
+                p.MarkRefunded(T0);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(target));
+        }
+
+        // Safety net: if the legal path above is wrong, fail loudly instead of testing the wrong state.
+        if (p.Status != target)
+            throw new InvalidOperationException($"Scenario setup reached {p.Status}, expected {target}.");
+
+        return p;
+    }
+
+    public static TransitionResult Apply(Payment payment, PaymentEvent paymentEvent) => paymentEvent switch
+    {
+        PaymentEvent.ApproveAndHoldFunds => payment.ApproveAndHoldFunds(T0),
+        PaymentEvent.Reject => payment.Reject("Test reason", T0),
+        PaymentEvent.SendToBiller => payment.SendToBiller(T0),
+        PaymentEvent.ApplyBillerSuccess => payment.ApplyBillerSuccess(T0),
+        PaymentEvent.ApplyBillerRefusal => payment.ApplyBillerRefusal("Test reason", T0),
+        PaymentEvent.MarkUnknown => payment.MarkUnknown(T0),
+        PaymentEvent.MarkRefunded => payment.MarkRefunded(T0),
+        _ => throw new ArgumentOutOfRangeException(nameof(paymentEvent))
+    };
+}
