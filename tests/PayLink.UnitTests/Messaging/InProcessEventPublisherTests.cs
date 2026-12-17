@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+
 using PayLink.Application.Events;
 using PayLink.Domain.Common;
 using PayLink.Domain.Payments;
