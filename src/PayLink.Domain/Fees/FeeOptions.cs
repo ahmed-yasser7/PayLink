@@ -8,4 +8,5 @@ public class FeeOptions
     public decimal InternetThreshold { get; set; } = 200m;
     public decimal InternetLowFee { get; set; } = 2m;
     public decimal InternetHighFee { get; set; } = 4m;
+    public decimal AgentCommissionRate { get; set; } = 0.40m;
 }
