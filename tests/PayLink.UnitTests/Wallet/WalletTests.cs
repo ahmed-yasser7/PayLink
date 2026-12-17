@@ -156,4 +156,28 @@ public class WalletTests
         Assert.Contains(rows, r => r.Direction == LedgerDirection.Credit
             && r.Bucket == BalanceBucket.Held && r.BalanceAfter == Egp(352.50m));
     }
+    [Fact]
+    public void Debit_WritesOneDebitRowOnTheAvailableBucket()
+    {
+        var wallet = new Wallet();
+        wallet.Credit(Egp(10m), LedgerEntryType.FeeIncome, "PAY-001");
+
+        var rows = wallet.Debit(Egp(4m), LedgerEntryType.AgentCommission, "PAY-001");
+
+        var row = Assert.Single(rows);
+        Assert.Equal(LedgerDirection.Debit, row.Direction);
+        Assert.Equal(BalanceBucket.Available, row.Bucket);
+        Assert.Equal(Egp(6m), wallet.AvailableBalance);
+    }
+
+    [Fact]
+    public void Debit_WithInsufficientFunds_ThrowsAndChangesNothing()
+    {
+        var wallet = new Wallet();
+        wallet.Credit(Egp(1m), LedgerEntryType.FeeIncome, "PAY-001");
+
+        Assert.Throws<InsufficientFundsException>(
+            () => wallet.Debit(Egp(4m), LedgerEntryType.AgentCommission, "PAY-001"));
+        Assert.Equal(Egp(1m), wallet.AvailableBalance);
+    }
 }
