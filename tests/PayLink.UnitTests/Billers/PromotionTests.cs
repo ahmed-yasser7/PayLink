@@ -9,7 +9,7 @@ public class PromotionTests
 
     private static Promotion CreatePromotion() => new()
     {
-        BillerId = Guid.NewGuid(),
+        BillerId = 1,
         StartsAt = Start,
         EndsAt = End
     };
@@ -43,7 +43,7 @@ public class PromotionTests
     {
         var promotion = new Promotion
         {
-            BillerId = Guid.NewGuid(),
+            BillerId = 1,
             StartsAt = Start,
             EndsAt = End,
             Active = false
