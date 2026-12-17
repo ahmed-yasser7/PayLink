@@ -4,7 +4,7 @@ namespace PayLink.Domain.Billers;
 
 public class BillService
 {
-    public Guid ServiceId { get; init; } = Guid.NewGuid();
-    public Guid BillerId { get; init; }
+    public long ServiceId { get; init; }
+    public long BillerId { get; init; }
     public ServiceType ServiceType { get; init; }
 }

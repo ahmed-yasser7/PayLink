@@ -2,8 +2,8 @@ namespace PayLink.Domain.Billers;
 
 public class Promotion
 {
-    public Guid PromotionId { get; init; } = Guid.NewGuid();
-    public Guid BillerId { get; init; }
+    public long PromotionId { get; init; }
+    public long BillerId { get; init; }
     public DateTimeOffset StartsAt { get; init; }
     public DateTimeOffset EndsAt { get; init; }
     public bool Active { get; init; } = true;
