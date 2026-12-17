@@ -46,7 +46,7 @@
 | 2026-12-16 | Ahmed | Tests and code | Antigravity (Gemini 4 Hydrogen) |Approval with 9 changes | Changed `Payment`, added the interface, exceptions and tests; stopped on quota before mapping, repository and resolver | Fixed: unfinished; three resolver test cases checked an object the fake never updated; unit test project lacked a configuration package |
 | 2026-12-16 | Ahmed | Code | Claude Sonnet 5.5 | Finish from the uploaded source bundle | EF mapping, repository, resolver, DI registration and test corrections | Fixed: build and SQL Server tests passed, but Claude missed the missing package and the parallel-test fault in the fake |
 | 2026-12-16 | Ahmed | Testing | Claude Sonnet 5.5 | Failing parallel resolve test | The fake's save wrote every caller's copy, so no conflict occurred; changed it to save only the caller's copy | Accepted: the fault was in the test double, not the resolver |
-
+| 2026-12-17 | Ahmed Yasser | DevOps (CI/CD) | Claude Sonnet 5.5 | Gave the existing ci.yml, docker-compose.yml and SqlServerFactAttribute.cs and asked to continue with CI/CD | New ci.yml: SQL Server service, coverage gate, image builds, deploy on main with health check and image rollback | Accepted with edit: the first version left the test connection string as a placeholder; added PAYLINK_TEST_CONNECTION_STRING after checking the test attribute, otherwise SQL tests would be skipped |
 
 
 
