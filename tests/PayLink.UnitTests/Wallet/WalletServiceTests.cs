@@ -8,6 +8,8 @@ public class WalletServiceTests
 {
     private const long TestWalletId = 1;
     private const long ActorId = 99;
+    private const long SystemWalletId = 900;
+    private const long AgentWalletId = 2;
 
     private readonly FakeWalletRepository _repository = new();
     private readonly WalletService _service;
@@ -26,13 +28,30 @@ public class WalletServiceTests
         await _repository.AddAsync(wallet);
     }
 
+    private async Task SeedSystemAndAgentWalletsAsync()
+    {
+        await _repository.AddAsync(new Wallet { WalletId = SystemWalletId, OwnerType = WalletOwnerType.System });
+        await _repository.AddAsync(new Wallet { WalletId = AgentWalletId, OwnerType = WalletOwnerType.Agent });
+    }
+
     private static HoldRequest HoldOf(decimal total, string reference = "PAY-001") =>
         new(TestWalletId, Egp(total), reference, ActorId);
+
     private static ReleaseRequest ReleaseOf(string reference = "PAY-001") =>
         new(TestWalletId, reference, "payment failed", ActorId);
 
     private static CreditRequest TopUpOf(decimal amount, string reference = "TOP-2") =>
         new(TestWalletId, Egp(amount), LedgerEntryType.TopUp, reference, "top-up", ActorId);
+
+    private static SettleRequest SettleOf(decimal total, decimal fee, long? agentWalletId = null,
+        decimal commission = 0m, string reference = "PAY-001") =>
+        new(TestWalletId, reference, Egp(total), Egp(fee), agentWalletId, Egp(commission), ActorId);
+
+    private async Task<WalletBalance> BalanceOf(long walletId) =>
+        (await _service.GetBalanceAsync(walletId))!;
+
+    // ---------- Balance ----------
+
     [Fact]
     public async Task GetBalance_ReturnsAvailableAndHeld()
     {
@@ -52,6 +71,8 @@ public class WalletServiceTests
 
         Assert.Null(balance);
     }
+
+    // ---------- Hold ----------
 
     [Fact]
     public async Task HoldFunds_MovesMoneyToHeldAndSaves()
@@ -117,6 +138,8 @@ public class WalletServiceTests
         Assert.Equal(Egp(100m), balance.Held);
     }
 
+    // ---------- Release ----------
+
     [Fact]
     public async Task ReleaseHold_ReturnsTheHeldMoneyToAvailable()
     {
@@ -180,6 +203,8 @@ public class WalletServiceTests
         Assert.Equal(WalletOperationStatus.HoldNotFound, result.Status);
     }
 
+    // ---------- Credit ----------
+
     [Fact]
     public async Task Credit_TopUp_IncreasesAvailableAndSaves()
     {
@@ -226,6 +251,123 @@ public class WalletServiceTests
         Assert.Equal(Egp(150m), balance!.Available);
     }
 
+    // ---------- Settle ----------
+
+    [Fact]
+    public async Task SettleHold_CapturesTheHoldAndCreditsTheFeeToTheSystemWallet()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+        var savesBefore = _repository.SaveCount;
+
+        var result = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m));
+
+        Assert.Equal(WalletOperationStatus.Succeeded, result.Status);
+        Assert.Equal(2, result.LedgerEntryIds.Count);
+        Assert.Equal(savesBefore + 1, _repository.SaveCount);
+        var customer = await BalanceOf(TestWalletId);
+        Assert.Equal(Egp(147.50m), customer.Available);
+        Assert.Equal(Egp(0m), customer.Held);
+        Assert.Equal(Egp(2.50m), (await BalanceOf(SystemWalletId)).Available);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithAnAgent_PaysTheCommissionOutOfTheFee()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+
+        var result = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m, AgentWalletId, 1.00m));
+
+        Assert.Equal(WalletOperationStatus.Succeeded, result.Status);
+        Assert.Equal(4, result.LedgerEntryIds.Count);
+        Assert.Equal(Egp(1.00m), (await BalanceOf(AgentWalletId)).Available);
+        Assert.Equal(Egp(1.50m), (await BalanceOf(SystemWalletId)).Available);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithAZeroFee_WritesOnlyTheCapture()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(350m));
+
+        var result = await _service.SettleHoldAsync(SettleOf(350m, 0m));
+
+        Assert.Equal(WalletOperationStatus.Succeeded, result.Status);
+        Assert.Single(result.LedgerEntryIds);
+        Assert.Equal(Egp(0m), (await BalanceOf(SystemWalletId)).Available);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithoutAHold_ReturnsHoldNotFound()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+
+        var result = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m));
+
+        Assert.Equal(WalletOperationStatus.HoldNotFound, result.Status);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithATotalDifferentFromTheHold_ReturnsInvalidAmountAndChangesNothing()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+        var savesBefore = _repository.SaveCount;
+
+        var result = await _service.SettleHoldAsync(SettleOf(300m, 2.50m));
+
+        Assert.Equal(WalletOperationStatus.InvalidAmount, result.Status);
+        Assert.Equal(Egp(352.50m), (await BalanceOf(TestWalletId)).Held);
+        Assert.Equal(savesBefore, _repository.SaveCount);
+    }
+
+    [Fact]
+    public async Task SettleHold_Twice_ReturnsAlreadyAppliedAndCreditsTheFeeOnce()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+        await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m));
+
+        var second = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m));
+
+        Assert.Equal(WalletOperationStatus.AlreadyApplied, second.Status);
+        Assert.Empty(second.LedgerEntryIds);
+        Assert.Equal(Egp(2.50m), (await BalanceOf(SystemWalletId)).Available);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithAnUnknownAgentWallet_ChangesNothing()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+
+        var result = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m, agentWalletId: 404, commission: 1.00m));
+
+        Assert.Equal(WalletOperationStatus.WalletNotFound, result.Status);
+        Assert.Equal(Egp(352.50m), (await BalanceOf(TestWalletId)).Held);
+        Assert.Equal(Egp(0m), (await BalanceOf(SystemWalletId)).Available);
+    }
+
+    [Fact]
+    public async Task SettleHold_WithACommissionLargerThanTheFee_ReturnsInvalidAmount()
+    {
+        await SeedWalletAsync(500m);
+        await SeedSystemAndAgentWalletsAsync();
+        await _service.HoldFundsAsync(HoldOf(352.50m));
+
+        var result = await _service.SettleHoldAsync(SettleOf(352.50m, 2.50m, AgentWalletId, 3.00m));
+
+        Assert.Equal(WalletOperationStatus.InvalidAmount, result.Status);
+    }
+
     // A repository that keeps wallets in a dictionary instead of a database.
     private class FakeWalletRepository : IWalletRepository
     {
@@ -236,6 +378,11 @@ public class WalletServiceTests
         public Task<Wallet?> GetAsync(long walletId)
         {
             return Task.FromResult(_wallets.GetValueOrDefault(walletId));
+        }
+
+        public Task<Wallet?> GetSystemWalletAsync()
+        {
+            return Task.FromResult(_wallets.Values.FirstOrDefault(w => w.OwnerType == WalletOwnerType.System));
         }
 
         public Task AddAsync(Wallet wallet)

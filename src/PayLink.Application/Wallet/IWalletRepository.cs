@@ -7,4 +7,5 @@ public interface IWalletRepository
     Task<Wallet?> GetAsync(long walletId);
     Task AddAsync(Wallet wallet);
     Task SaveChangesAsync();
+    Task<Wallet?> GetSystemWalletAsync();
 }

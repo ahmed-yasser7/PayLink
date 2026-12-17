@@ -5,6 +5,7 @@ public class Wallet
 {
     public long WalletId { get; init; }
     public long OwnerAccountId { get; init; }
+    public WalletOwnerType OwnerType { get; init; }
     public Money AvailableBalance { get; private set; }
     public Money HeldBalance { get; private set; }
 
@@ -16,6 +17,15 @@ public class Wallet
         RequirePositive(amount);
 
         return new[] { Post(type, LedgerDirection.Credit, BalanceBucket.Available, amount, reference) };
+    }
+    public IReadOnlyList<LedgerEntry> Debit(Money amount, LedgerEntryType type, string reference)
+    {
+        RequirePositive(amount);
+
+        if (AvailableBalance < amount)
+            throw new InsufficientFundsException(WalletId, amount);
+
+        return new[] { Post(type, LedgerDirection.Debit, BalanceBucket.Available, amount, reference) };
     }
 
     public IReadOnlyList<LedgerEntry> HoldFunds(Money amount, string reference)
