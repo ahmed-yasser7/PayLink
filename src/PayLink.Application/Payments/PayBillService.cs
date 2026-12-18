@@ -18,6 +18,7 @@ public sealed class PayBillService(
     IFeeCalculator fees,
     IFraudRule fraudChain,
     IWalletService wallets,
+    IWalletRepository walletRecords,
     IBillerAdapterFactory billers,
     IPaymentReferenceGenerator references,
     TimeProvider clock)
@@ -27,6 +28,9 @@ public sealed class PayBillService(
     private readonly IFeeCalculator _fees = fees;
     private readonly IFraudRule _fraudChain = fraudChain;
     private readonly IWalletService _wallets = wallets;
+
+    // Read only: used to check who owns the wallet. Money moves only through IWalletService (ADR-002).
+    private readonly IWalletRepository _walletRecords = walletRecords;
     private readonly IBillerAdapterFactory _billers = billers;
     private readonly IPaymentReferenceGenerator _references = references;
     private readonly TimeProvider _clock = clock;

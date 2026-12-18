@@ -5,6 +5,7 @@ using PayLink.Application.Payments;
 using PayLink.Application.Wallets;
 using PayLink.Domain.Common;
 using PayLink.Domain.Payments;
+using PayLink.Domain.Wallets;
 
 namespace PayLink.UnitTests.Payments.PayBill;
 
@@ -26,12 +27,14 @@ internal sealed class PayBillTestBed
     public FakeFeeCalculator Fees { get; } = new();
     public FakeFraudRule Fraud { get; } = new();
     public FakeWalletService Wallets { get; } = new();
+    public FakeWalletRepository WalletRecords { get; } = new();
     public FakeBillerAdapter Biller { get; } = new();
     public SequentialReferenceGenerator References { get; } = new();
 
     public PayBillTestBed()
     {
         Services.Add(ElectricityServiceId, ElectroCo);
+        WalletRecords.Add(WalletId, CustomerId);
     }
 
     public PayBillService CreateService() =>
@@ -41,6 +44,7 @@ internal sealed class PayBillTestBed
             Fees,
             Fraud,
             Wallets,
+            WalletRecords,
             new FakeBillerAdapterFactory(ElectroCo, Biller),
             References,
             new FixedTimeProvider(Now));
@@ -134,6 +138,24 @@ internal sealed class FakeWalletService : IWalletService
 
     public Task<WalletOperationResult> CreditAsync(CreditRequest request, CancellationToken ct = default) =>
         Task.FromResult(new WalletOperationResult(WalletOperationStatus.Succeeded, Array.Empty<long>()));
+}
+
+/// <summary>Wallet records by id with their owner. PayBill only reads them (ownership check).</summary>
+internal sealed class FakeWalletRepository : IWalletRepository
+{
+    private readonly Dictionary<long, Wallet> _wallets = new();
+
+    public void Add(long walletId, long ownerUserId, WalletOwnerType ownerType = WalletOwnerType.Customer) =>
+        _wallets[walletId] = new Wallet { WalletId = walletId, OwnerAccountId = ownerUserId, OwnerType = ownerType };
+
+    public Task<Wallet?> GetAsync(long walletId) =>
+        Task.FromResult(_wallets.TryGetValue(walletId, out var wallet) ? wallet : null);
+
+    public Task AddAsync(Wallet wallet) => throw new NotSupportedException("PayBill never creates wallets.");
+
+    public Task SaveChangesAsync() => throw new NotSupportedException("PayBill never saves wallets.");
+
+    public Task<Wallet?> GetSystemWalletAsync() => Task.FromResult<Wallet?>(null);
 }
 
 internal sealed class FakeBillerAdapter : IBillerAdapter

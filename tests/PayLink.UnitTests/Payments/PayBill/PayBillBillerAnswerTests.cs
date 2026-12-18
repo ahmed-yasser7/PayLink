@@ -199,6 +199,7 @@ public class PayBillBillerAnswerTests
             bed.Fees,
             bed.Fraud,
             wallet,
+            bed.WalletRecords,
             new FakeBillerAdapterFactory(AquaCo, aquaCo),
             bed.References,
             new FixedTimeProvider(PayBillTestBed.Now));
