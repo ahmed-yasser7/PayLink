@@ -82,7 +82,7 @@
 | 15  | Two payments on one wallet at the same moment (hard case #4) | `row_version` on the wallet detects the clash (instead of the ER's `version INT`); `WalletService` reloads and re-checks, up to 5 attempts, so the second payment gets `InsufficientFunds` |
 | 16  | How are duplicate ledger rows prevented in the database? | Unique index on (wallet_id, entry_type, balance_bucket, reference) |
 | 17  | What does the payment event carry? | `PaymentStateChanged` with `CustomerUserId` and no personal data; Notifications gets the phone number through `ICustomerContactPort` |
-| 18  | Which payment states send a message to the customer? | Completed (receipt), Unknown ("being processed"), Rejected (reason, no money taken), Failed (reason, held money returned), Refunded (money back); internal states send nothing |
+| 18  | Which payment states send a message to the customer? | Completed (receipt), Unknown ("being processed"), Rejected (reason, no money taken), Refunded (reason, money back). Failed sends nothing, because it is always followed by Refunded, whose message carries the outcome (avoids two SMS in a row); internal states send nothing |
 | 19  | The same event delivered twice | The notification handler remembers processed event ids and ignores repeats (kept in memory for now) |
 | 20  | Fee for an unknown service | `FeeCalculator` throws `KeyNotFoundException`; Payment Processing checks the service first. The fee is calculated once at payment creation and stored, so it does not change if a promotion ends before settlement |
 | 21  | Which actor id does the system use (for example the velocity block)? | 0 means the system |
@@ -91,5 +91,7 @@
 - Fraud ports (account block, verification level, service status) and the customer phone lookup ship as stand-ins.
 - Biller Catalog has no database implementation yet (`IBillerCatalog` exists, without an EF repository).
 - Processed event ids and notification retry state are kept in memory, so a restart forgets them.
-- Reconciliation is minimal and report-only (`Reconciler.Compare`): no settlement file parsing, no report table, no API endpoint, and duplicate references in one file are not handled. It never changes money or payment states; a human reviews each difference.
+- Reconciliation is minimal and report-only (`Reconciler.Compare`): no settlement file parsing, no report table, no API endpoint, duplicate references in one file are not handled, and the amount-mismatch detail does not show both amounts. It never changes money or payment states, so resolving Unknown payments from the file (US-26 #5 and #6) is not implemented; a human reviews each difference.
 - PayBill gets a service's biller code from a stand-in (`IServiceLookupPort`), because the Biller Catalog has no database yet.
+- Audit (US-25, NFR-05) is partial: `PaymentAuditHandler` records every payment state change (who, when, what, why), but only to the application log. There is no audit table, and wallet operations (top-up, hold, settle, release, fee, commission) and admin actions have no audit record of their own.
+ 
