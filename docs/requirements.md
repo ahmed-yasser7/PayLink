@@ -91,4 +91,5 @@
 - Fraud ports (account block, verification level, service status) and the customer phone lookup ship as stand-ins.
 - Biller Catalog has no database implementation yet (`IBillerCatalog` exists, without an EF repository).
 - Processed event ids and notification retry state are kept in memory, so a restart forgets them.
-- `created_by` and `reason` are not yet stored on ledger rows.
+- Reconciliation is minimal and report-only (`Reconciler.Compare`): no settlement file parsing, no report table, no API endpoint, and duplicate references in one file are not handled. It never changes money or payment states; a human reviews each difference.
+- PayBill gets a service's biller code from a stand-in (`IServiceLookupPort`), because the Biller Catalog has no database yet.
