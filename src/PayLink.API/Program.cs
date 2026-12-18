@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PayLink.API.Callbacks;
 using PayLink.Infrastructure;
 using PayLink.Infrastructure.Billers;
+using PayLink.Infrastructure.Notifications;
 using PayLink.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +15,7 @@ builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 builder.Services.AddPersistence(builder.Configuration);
+builder.Services.AddNotifications();
 builder.Services.AddBillerAdapters(builder.Configuration);
 var app = builder.Build();
 

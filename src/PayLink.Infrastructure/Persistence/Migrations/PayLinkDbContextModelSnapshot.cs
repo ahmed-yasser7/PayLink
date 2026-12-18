@@ -127,6 +127,112 @@ namespace PayLink.Infrastructure.Persistence.Migrations
                     b.ToTable("payment_status_history", (string)null);
                 });
 
+            modelBuilder.Entity("PayLink.Domain.Wallets.LedgerEntry", b =>
+                {
+                    b.Property<long>("EntryId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("entry_id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("EntryId"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("balance_after");
+
+                    b.Property<string>("Bucket")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("balance_bucket");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("direction");
+
+                    b.Property<string>("EntryType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasColumnName("entry_type");
+
+                    b.Property<string>("ReferenceId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("reference");
+
+                    b.Property<long>("WalletId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("wallet_id");
+
+                    b.HasKey("EntryId");
+
+                    b.HasIndex("WalletId", "EntryType", "Bucket", "ReferenceId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_ledger_entry_reference");
+
+                    b.ToTable("ledger_entry", (string)null);
+                });
+
+            modelBuilder.Entity("PayLink.Domain.Wallets.Wallet", b =>
+                {
+                    b.Property<long>("WalletId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("wallet_id");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("WalletId"));
+
+                    b.Property<decimal>("AvailableBalance")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("available_balance");
+
+                    b.Property<decimal>("HeldBalance")
+                        .HasColumnType("decimal(18,2)")
+                        .HasColumnName("held_balance");
+
+                    b.Property<long>("OwnerAccountId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("OwnerType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("owner_type");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion")
+                        .HasColumnName("row_version");
+
+                    b.HasKey("WalletId");
+
+                    b.ToTable("wallet", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            WalletId = 1L,
+                            AvailableBalance = 0m,
+                            HeldBalance = 0m,
+                            OwnerAccountId = 0L,
+                            OwnerType = "System"
+                        });
+                });
+
             modelBuilder.Entity("PayLink.Domain.Payments.PaymentStatusHistory", b =>
                 {
                     b.HasOne("PayLink.Domain.Payments.Payment", null)
@@ -136,9 +242,23 @@ namespace PayLink.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PayLink.Domain.Wallets.LedgerEntry", b =>
+                {
+                    b.HasOne("PayLink.Domain.Wallets.Wallet", null)
+                        .WithMany("Entries")
+                        .HasForeignKey("WalletId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PayLink.Domain.Payments.Payment", b =>
                 {
                     b.Navigation("History");
+                });
+
+            modelBuilder.Entity("PayLink.Domain.Wallets.Wallet", b =>
+                {
+                    b.Navigation("Entries");
                 });
 #pragma warning restore 612, 618
         }

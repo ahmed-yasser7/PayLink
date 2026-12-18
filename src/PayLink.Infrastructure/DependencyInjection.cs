@@ -4,8 +4,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using PayLink.Application.Payments;
+using PayLink.Application.Wallets;
 using PayLink.Infrastructure.Payments;
 using PayLink.Infrastructure.Persistence;
+
 
 namespace PayLink.Infrastructure;
 
@@ -19,6 +21,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IPaymentResolver, PaymentResolver>();
+        services.AddScoped<IWalletRepository, WalletRepository>();
+        services.AddScoped<IWalletService, WalletService>();
         return services;
     }
 }
