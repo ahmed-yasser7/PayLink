@@ -4,7 +4,6 @@ using Microsoft.Extensions.Options;
 
 using PayLink.Application.Configuration;
 using PayLink.Application.Fraud;
-using PayLink.Infrastructure.Notifications;
 namespace PayLink.Infrastructure.Fraud;
 
 public static class FraudServiceCollectionExtensions
@@ -16,7 +15,8 @@ public static class FraudServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddFraudChain(this IServiceCollection services)
     {
-        services.AddNotifications();
+        // Notifications are registered once, by Program.cs (AddNotifications). Registering them here too
+        // added the payment handler twice: every event sent two SMS and two push messages (D5, 18 Dec).
         services.TryAddScoped<IAccountBlockPort, StandInAccountBlockPort>();
         services.TryAddScoped<IVerificationLevelPort, StandInVerificationLevelPort>();
         services.TryAddScoped<IServiceStatusPort, StandInServiceStatusPort>();
