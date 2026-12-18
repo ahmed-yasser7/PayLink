@@ -84,6 +84,17 @@ public class PaymentNotificationHandlerTests
         Assert.Empty(sms.Received);
         Assert.Empty(push.Received);
     }
+    [Fact]
+    public async Task Failed_SendsNothingBecauseRefundedFollowsWithTheOutcome()
+    {
+        var sms = new RecordingChannel(isDown: false);
+        var push = new RecordingChannel(isDown: false);
+
+        await CreateHandler(sms, push).HandleAsync(EventFor(PaymentStatus.Failed, reason: "biller refused"));
+
+        Assert.Empty(sms.Received);
+        Assert.Empty(push.Received);
+    }
 
     [Fact]
     public async Task TheSameEventTwice_IsHandledOnce()
