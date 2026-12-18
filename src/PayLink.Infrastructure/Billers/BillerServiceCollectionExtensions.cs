@@ -27,13 +27,20 @@ public static class BillerServiceCollectionExtensions
         var topUpCallbackUrl = billers["TopUpNet:CallbackUrl"]
             ?? throw new InvalidOperationException("PayLink:Billers:TopUpNet:CallbackUrl is missing");
 
-        services.AddSingleton<IBillerAdapterFactory>(_ =>
-            new BillerAdapterFactory(new Dictionary<string, IBillerAdapter>
-            {
-                ["electroco"] = new ElectroCoV1Adapter(new HttpClient { BaseAddress = new Uri(electroUrl) }, timeout),
-                ["aquaco"] = new AquaCoAdapter(new HttpClient { BaseAddress = new Uri(aquaUrl) }, timeout),
-                ["topupnet"] = new TopUpNetAdapter(new HttpClient { BaseAddress = new Uri(topUpUrl) }, timeout, topUpCallbackUrl)
-            }));
+        services.AddSingleton<IBillerAdapterFactory>(sp =>
+            new BillerAdapterFactory(sp.GetServices<BillerAdapterRegistration>()
+                .ToDictionary(r => r.Code, r => r.Create(sp), StringComparer.OrdinalIgnoreCase)));
+
+        services.AddBillerAdapter("electroco", _ => new ElectroCoV1Adapter(new HttpClient { BaseAddress = new Uri(electroUrl) }, timeout));
+        services.AddBillerAdapter("aquaco", _ => new AquaCoAdapter(new HttpClient { BaseAddress = new Uri(aquaUrl) }, timeout));
+        services.AddBillerAdapter("topupnet", _ => new TopUpNetAdapter(new HttpClient { BaseAddress = new Uri(topUpUrl) }, timeout, topUpCallbackUrl));
+        return services;
+    }
+    /// <summary>Registers one biller. This is the only thing a new biller adds, besides its adapter class and config.</summary>
+    public static IServiceCollection AddBillerAdapter(this IServiceCollection services, string code, Func<IServiceProvider, IBillerAdapter> create)
+    {
+        services.AddSingleton(new BillerAdapterRegistration(code, create));
         return services;
     }
 }
+public sealed record BillerAdapterRegistration(string Code, Func<IServiceProvider, IBillerAdapter> Create);
