@@ -52,15 +52,17 @@ Tests: [number] unit tests and [number] SQL Server integration tests for these m
 ## 5. Design pattern catalogue (2 pages, all; Yassin assembles)
 | Pattern | Problem it solves | Where | Note |
 |---|---|---|---|
-| Strategy | Fee rules per service type | `Domain/Fees` | `docs/patterns/strategy.md` |
-| Observer | Payment events to notifications without coupling | `Application/Notifications`, `Infrastructure/Messaging` | `docs/patterns/observer.md` |
-| State | Payment life cycle | [folder] | [note] |
-| Chain of Responsibility | Fraud checks | [folder] | [note] |
-| Adapter + Factory | One adapter per biller | [folder] | [note] |
-| [Command, if used] | [retries] | [folder] | [note] |
+| Strategy | One fee rule per service type (flat, percentage with minimum, tiered, promotion) without an if/else chain | `src/PayLink.Domain/Fees/`, `src/PayLink.Application/Fees/` | `docs/patterns/strategy.md` |
+| Observer | Payment state changes reach notifications (and later audit, reconciliation) without the payment depending on them | `src/PayLink.Application/Notifications/`, `src/PayLink.Infrastructure/Messaging/` | `docs/patterns/observer.md` |
+| State | Payment life cycle: only the transitions of section 2.5 are allowed | `src/PayLink.Domain/Payments/` | [Hesham: note] |
+| Chain of Responsibility | Fraud checks as a chain of rules (blocked account, service active, amount range, daily limit, velocity) | `src/PayLink.Application/Fraud/` | [Hesham: note] |
+| Adapter + Factory | One adapter per biller protocol (REST, SOAP-style XML, asynchronous callback) behind one interface | `src/PayLink.Application/Billers/`, `src/PayLink.Infrastructure/Billers/` | [A: note] |
 
-One short paragraph per pattern: why it fits, and the most important critique of the AI's version.
+Strategy. Each fee rule is a small class behind IFeeCalculationStrategy, and PricingStrategyFactory picks one from the service type and any active promotion. A new rule is a new class plus one line in the factory. The main critique of the AI's version: it first delivered every rule in one large block; rebuilding it rule by rule, test first, produced code we understand and boundary tests for decisions the brief leaves open (rounding, the 200 EGP tier, promotion dates).
 
+Observer. Payment Processing publishes PaymentStateChanged; InProcessEventPublisher calls each IEventHandler in isolation, so a failing consumer never blocks a payment (hard case #5). The main critique: the AI's first publisher swallowed errors silently and its first events carried a phone number; the final version logs every handler failure and the event carries only a user id.
+
+[Hesham: one paragraph each for State and Chain of Responsibility.] [A: one paragraph for Adapter + Factory.]
 ## 6. Hard cases and testing (2 pages, A collects, each owner fills their rows)
 | # | Hard case | Automated test | Result |
 |---|---|---|---|
@@ -86,13 +88,65 @@ One short paragraph per pattern: why it fits, and the most important critique of
 - Rollback step.
 - Deployment comparison: local vs two cloud options (cost, scaling, risk), summary of the one-page document.
 
-## 9. Lessons about AI (1.5 pages, Yassin, with input from all)
-- Numbers from `docs/prompt-log.md`: [total entries], [accepted], [fixed], [rejected].
-- Where AI helped most: [examples].
-- Where it failed and how we caught it: wrong assumptions about our contracts, missing app wiring,
-  wrong tool commands, invented events. Caught by compiler errors, CI, code review and reading the
-  ER diagram.
-- What we would do differently.
+## 9. Lessons about AI
+ 
+**Numbers from the prompt log** (`docs/prompt-log.md`): 42 entries in total.
+ 
+| Verdict | Entries | Share |
+|---|---|---|
+| Accepted as given | 15 | 36% |
+| Fixed before use | 25 | 60% |
+| Rejected | 2 | 5% |
+ 
+So in almost two out of three cases, the first AI answer needed a correction before we could use it.
+ 
+**Where AI helped most**
+- Turning a requirement into a sequence of small, test-first steps (failing test, code, cleanup),
+  which is also where most of our TDD evidence comes from.
+- Proposing test cases, especially boundaries: exactly 200 EGP, the exact start and end of a
+  promotion, the fourth notification attempt, two payments at the same moment.
+- Following an existing pattern once it was shown: the wallet's EF Core mapping copied the payment
+  persistence conventions (`Money` converter, `row_version`, repository error handling).
+- Explaining concepts while coding: interfaces versus base classes, namespaces, optimistic
+  concurrency, Git branching and rebasing.
+ 
+**Where AI failed, and how we caught it**
+- **Wrong assumptions about our own design.** It used Guid ids, raw decimals and its own event
+  types, while the ER diagram, the `Money` type and the team contract said otherwise. Caught by
+  reading the ER diagram and the contract files, and by teammate review.
+- **Things left out.** It built the event publisher but never switched it on in `Program.cs`. Caught
+  by a grep before the code freeze.
+- **Small but breaking mistakes.** A Git command that skipped new files, a migration command with
+  the wrong startup project, a duplicated method after an edit, a unique index that would have
+  rejected our own data. Caught by the compiler, by CI (the lint step failed twice on formatting), and
+  by a teammate's review.
+- **Too much at once.** Large blocks of finished code were hard to review and to explain; asking for
+  one explained step at a time worked much better.
+ 
+**What we would do differently**
+- Give the AI the team's contracts, ER diagram and existing code **before** asking for a design.
+- Run the same checks as CI (`dotnet format`, release build, tests) before every push.
+- Log each AI suggestion as it happens, including the rejected ones; the log is what made these
+  numbers possible.
+ 
+[Teammates: add one example each of your own, if you have a better one.]
+ 
 
-## 10. Known gaps and future work (0.5 page, Yassin)
-- [from `docs/requirements.md` Known gaps, plus each teammate's]
+## 10. Known gaps and future work
+ 
+- **Accounts:** customer registration, verification levels and account blocking (FR-1, FR-2, FR-21)
+  were not built. Wallets can be opened through the API, but there is no user account table yet.
+- **Fraud ports:** account block, verification level and service status run on stand-ins, so the
+  fraud rules always see an unblocked, basic customer and an active service.
+- **Customer phone lookup:** a stand-in returns a fixed test number until Accounts provides the real
+  lookup from `user_account.phone`.
+- **Biller Catalog:** `IBillerCatalog` exists without a database implementation; admin editing of
+  billers, fees and limits (FR-6, FR-24) is not available.
+- **Ledger audit fields:** `created_by` and `reason` are not yet stored on ledger rows.
+- **Notifications:** processed event ids and retry state live in memory (lost on restart); retries
+  are immediate, without a delay; the push recipient is a placeholder.
+- **Performance:** the SYSTEM wallet is updated by every settlement and will be a hot row under load;
+  conflicts are retried, but this was not measured against the 100 payments per second target.
+- [Hesham: payment and fraud gaps]
+- [A: biller, reconciliation and deployment gaps]
+ 
