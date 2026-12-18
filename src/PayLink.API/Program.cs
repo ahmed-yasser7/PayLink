@@ -9,6 +9,8 @@ using PayLink.Infrastructure.Notifications;
 using PayLink.Infrastructure.Payments;
 using PayLink.Infrastructure.Persistence;
 
+using Scalar.AspNetCore;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
@@ -36,6 +38,7 @@ if (!app.Environment.IsEnvironment("Testing"))
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapScalarApiReference();
 }
 
 //app.UseHttpsRedirection();
