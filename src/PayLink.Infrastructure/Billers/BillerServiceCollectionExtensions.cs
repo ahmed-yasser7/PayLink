@@ -36,7 +36,7 @@ public static class BillerServiceCollectionExtensions
         services.AddBillerAdapter("topupnet", _ => new TopUpNetAdapter(new HttpClient { BaseAddress = new Uri(topUpUrl) }, timeout, topUpCallbackUrl));
         return services;
     }
-        /// <summary>Registers one biller. This is the only thing a new biller adds, besides its adapter class and config.</summary>
+    /// <summary>Registers one biller. This is the only thing a new biller adds, besides its adapter class and config.</summary>
     public static IServiceCollection AddBillerAdapter(this IServiceCollection services, string code, Func<IServiceProvider, IBillerAdapter> create)
     {
         services.AddSingleton(new BillerAdapterRegistration(code, create));
