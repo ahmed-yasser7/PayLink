@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 using PayLink.API.Payments;
 using PayLink.Application.Billers;
+using PayLink.Application.Fraud;
+using PayLink.Application.Notifications;
 using PayLink.Application.Payments;
 using PayLink.Application.Wallets;
 using PayLink.Domain.Common;
@@ -17,7 +19,8 @@ namespace PayLink.IntegrationTests.Payments;
 
 /// <summary>
 /// The payment endpoints over HTTP, with the real wiring (options, fraud chain, fee calculator, stand-in catalog,
-/// PayBill). Only what needs a database or a live biller is replaced: payment store, wallet, biller adapters.
+/// PayBill). Only what needs a database or a live biller is replaced: payment store, wallet, biller adapters,
+/// and the account lookups (verification level, customer phone).
 /// Brief 3.4: integration tests for the API; hard case 1 through the API.
 /// </summary>
 public class PaymentsApiTests
@@ -45,6 +48,8 @@ public class PaymentsApiTests
                 services.AddSingleton<IWalletService>(wallet);
                 services.AddSingleton<IWalletRepository>(walletRecords);
                 services.AddSingleton<IBillerAdapterFactory>(new ApiBillerFactory(biller));
+                services.AddSingleton<IVerificationLevelPort>(new ApiAccountLookups());
+                services.AddSingleton<ICustomerContactPort>(new ApiAccountLookups());
             });
         });
 
@@ -313,5 +318,15 @@ public class PaymentsApiTests
     private sealed class ApiBillerFactory(IBillerAdapter adapter) : IBillerAdapterFactory
     {
         public IBillerAdapter? GetAdapter(string billerCode) => adapter;
+    }
+
+    // The customer is Basic and has a phone, as a registered customer would.
+    private sealed class ApiAccountLookups : IVerificationLevelPort, ICustomerContactPort
+    {
+        public Task<VerificationLevel> GetVerificationLevelAsync(long customerUserId, CancellationToken ct = default) =>
+            Task.FromResult(VerificationLevel.Basic);
+
+        public Task<string?> GetPhoneAsync(long customerUserId, CancellationToken ct = default) =>
+            Task.FromResult<string?>("+201012345678");
     }
 }

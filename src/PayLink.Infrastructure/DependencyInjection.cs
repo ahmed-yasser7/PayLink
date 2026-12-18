@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using PayLink.Application.Accounts;
 using PayLink.Application.Payments;
 using PayLink.Application.Wallets;
 using PayLink.Infrastructure.Payments;
@@ -23,6 +24,8 @@ public static class DependencyInjection
         services.AddScoped<IPaymentResolver, PaymentResolver>();
         services.AddScoped<IWalletRepository, WalletRepository>();
         services.AddScoped<IWalletService, WalletService>();
+        services.AddScoped<IAccountRepository, AccountRepository>();
+        services.AddScoped<ICustomerRegistrationService, CustomerRegistrationService>();
         return services;
     }
 }

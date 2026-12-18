@@ -3,12 +3,15 @@ using Microsoft.EntityFrameworkCore;
 using PayLink.API;
 using PayLink.API.Callbacks;
 using PayLink.Infrastructure;
+using PayLink.Infrastructure.Accounts;
 using PayLink.Infrastructure.Audit;
 using PayLink.Infrastructure.Billers;
 using PayLink.Infrastructure.Fraud;
 using PayLink.Infrastructure.Notifications;
 using PayLink.Infrastructure.Payments;
 using PayLink.Infrastructure.Persistence;
+
+using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +23,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 builder.Services.AddPayLinkOptions(builder.Configuration);
 builder.Services.AddPersistence(builder.Configuration);
+builder.Services.AddAccounts();
 builder.Services.AddNotifications();
 builder.Services.AddAuditLog();
 builder.Services.AddBillerAdapters(builder.Configuration);
@@ -38,6 +42,7 @@ if (!app.Environment.IsEnvironment("Testing"))
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapScalarApiReference();
 }
 
 //app.UseHttpsRedirection();

@@ -22,6 +22,81 @@ namespace PayLink.Infrastructure.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.HasSequence("user_account_hilo")
+                .IncrementsBy(10);
+
+            modelBuilder.Entity("PayLink.Domain.Accounts.CustomerProfile", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("VerificationLevel")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("verification_level");
+
+                    b.Property<DateTimeOffset?>("VerifiedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("verified_at");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("customer_profile", (string)null);
+                });
+
+            modelBuilder.Entity("PayLink.Domain.Accounts.UserAccount", b =>
+                {
+                    b.Property<long>("UserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    SqlServerPropertyBuilderExtensions.UseHiLo(b.Property<long>("UserId"), "user_account_hilo");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasColumnName("email");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("full_name");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasColumnName("phone");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("role");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("status");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("Phone")
+                        .IsUnique()
+                        .HasDatabaseName("ux_user_account_phone");
+
+                    b.ToTable("user_account", (string)null);
+                });
+
             modelBuilder.Entity("PayLink.Domain.Payments.Payment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -233,6 +308,15 @@ namespace PayLink.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("PayLink.Domain.Accounts.CustomerProfile", b =>
+                {
+                    b.HasOne("PayLink.Domain.Accounts.UserAccount", null)
+                        .WithOne("CustomerProfile")
+                        .HasForeignKey("PayLink.Domain.Accounts.CustomerProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("PayLink.Domain.Payments.PaymentStatusHistory", b =>
                 {
                     b.HasOne("PayLink.Domain.Payments.Payment", null)
@@ -249,6 +333,11 @@ namespace PayLink.Infrastructure.Persistence.Migrations
                         .HasForeignKey("WalletId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("PayLink.Domain.Accounts.UserAccount", b =>
+                {
+                    b.Navigation("CustomerProfile");
                 });
 
             modelBuilder.Entity("PayLink.Domain.Payments.Payment", b =>
