@@ -61,15 +61,34 @@
 | NFR-05 | Auditability  | 100% of recorded money movements have an audit record identifying who, when, and why.                                                 | Reconcile test movements for top-up, hold, settlement, release, fee, and commission against audit records and report the matched percentage.                                                               |
 | NFR-06 | Testability   | CI reports at least 70% domain-logic line coverage, with the final phase required to exceed 70%.                                      | Run the domain test suite in CI, publish the line-coverage percentage, and use the reported result to check the applicable threshold.                                                                      |
 
-Ambiguities
+**Ambiguities**
 
-| #   | Ambiguity                                                                 | Decisions                                                                                     |
-| --- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 1   | Rounding -All money uses exact decimal types, never floating<br><br>Point | Fees are rounded up to 2 dp, any halves are rounded up using (AwayFromZero)                   |
-| 2   | Fee for Internet of 200 exactly , is it considered in low tier ?          | Tiered: 2 EGP up to 200 EGP, 4 EGP above, so 200 pays 2-EGP                                   |
-| 3   | Promotion end date inclusive?                                             | No, period is start included and end excluded                                                 |
-| 4   | Commsion when fee is 0 in a promotion                                     | 0, as commison is 40% of the fee and the fee 0.                                               |
-| 5   | Notification retry of 3 times                                             | 1 attempt + 3 retires and in the last retry if failed it's marked as undelivered.             |
-| 6   | How the wallet reports insufficient funds                                 | HoldFunds throws InsufficientFundsException; Payment Processing moves the payment to Rejected |
-| 7   | Neigitive/ zero amounts                                                   | Rejected with the function ArgumentOutOfRangeException                                        |
-| 8   | Payment sent twice with same reference number for 2<sup>nd</sup> request  | Return first result and no money moves                                                        |
+| #   | Ambiguity | Decision |
+| --- | --------- | -------- |
+| 1   | Rounding: the brief says "all money uses exact decimal types, never floating point" but does not say how to round | Money uses the shared `Money` type: always 2 decimal places, halves rounded up (`MidpointRounding.AwayFromZero`) |
+| 2   | Internet fee for exactly 200 EGP: low tier or high tier? | Low tier: up to and including 200 EGP pays 2 EGP, above 200 pays 4 EGP |
+| 3   | Is the promotion end date inclusive? | No: the period is [start, end), start included, end excluded |
+| 4   | Agent commission when the fee is 0 during a promotion | 0, because the commission is 40% of the fee (rate in configuration) |
+| 5   | What does "retried 3 times" mean for notifications? | 1 first attempt + 3 retries = 4 attempts; after the 4th failure the message is marked `Undelivered`. Retries are immediate |
+| 6   | How does the wallet report insufficient funds? | `WalletService.HoldFundsAsync` returns the status `InsufficientFunds` (no exception), per the team contract; Payment Processing moves the payment to `Rejected`. Inside the domain, `Wallet.HoldFunds` still throws `InsufficientFundsException` as a safety net |
+| 7   | Negative or zero amounts | The service returns `InvalidAmount`; the domain also rejects them with `ArgumentOutOfRangeException` |
+| 8   | Same payment reference sent twice | The second request returns `AlreadyApplied`: nothing changes, no money moves, and it counts as success (hard case #1) |
+| 9   | Id type: UUID (class diagram) or BIGINT (ER diagram)? | BIGINT / `long`, as in the ER diagram and the team contract; the class diagram was corrected |
+| 10  | How is the ledger stored? | One row per bucket movement (direction, balance bucket, balance after), as in the ER diagram: a hold is 2 rows, a release 2 rows, a capture 1 row |
+| 11  | Stored balances or balances computed from the ledger? | Stored on the wallet, but only ever changed together with a ledger row; a test proves they always equal the ledger sum (FR-5) |
+| 12  | Releasing a hold that was already captured | `HoldNotFound`: there is no open hold left to release |
+| 13  | What does settle write, and how? | All checks first, then all changes, then one save: capture on the customer wallet, the full fee to the SYSTEM wallet, and the agent commission paid out of the SYSTEM wallet. A zero fee or zero commission writes no row |
+| 14  | Who receives the fee income? | A SYSTEM wallet (id 1, owner type SYSTEM) seeded by the `AddWallets` migration and found by owner type; if it is missing, that is a setup error and the service throws |
+| 15  | Two payments on one wallet at the same moment (hard case #4) | `row_version` on the wallet detects the clash (instead of the ER's `version INT`); `WalletService` reloads and re-checks, up to 5 attempts, so the second payment gets `InsufficientFunds` |
+| 16  | How are duplicate ledger rows prevented in the database? | Unique index on (wallet_id, entry_type, balance_bucket, reference) |
+| 17  | What does the payment event carry? | `PaymentStateChanged` with `CustomerUserId` and no personal data; Notifications gets the phone number through `ICustomerContactPort` |
+| 18  | Which payment states send a message to the customer? | Completed (receipt), Unknown ("being processed"), Rejected (reason, no money taken), Failed (reason, held money returned), Refunded (money back); internal states send nothing |
+| 19  | The same event delivered twice | The notification handler remembers processed event ids and ignores repeats (kept in memory for now) |
+| 20  | Fee for an unknown service | `FeeCalculator` throws `KeyNotFoundException`; Payment Processing checks the service first. The fee is calculated once at payment creation and stored, so it does not change if a promotion ends before settlement |
+| 21  | Which actor id does the system use (for example the velocity block)? | 0 means the system |
+
+### Known gaps
+- Fraud ports (account block, verification level, service status) and the customer phone lookup ship as stand-ins.
+- Biller Catalog has no database implementation yet (`IBillerCatalog` exists, without an EF repository).
+- Processed event ids and notification retry state are kept in memory, so a restart forgets them.
+- `created_by` and `reason` are not yet stored on ledger rows.
