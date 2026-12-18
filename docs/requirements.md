@@ -93,5 +93,6 @@
 - Processed event ids and notification retry state are kept in memory, so a restart forgets them.
 - Reconciliation is minimal and report-only (`Reconciler.Compare`): no settlement file parsing, no report table, no API endpoint, duplicate references in one file are not handled, and the amount-mismatch detail does not show both amounts. It never changes money or payment states, so resolving Unknown payments from the file (US-26 #5 and #6) is not implemented; a human reviews each difference.
 - PayBill gets a service's biller code from a stand-in (`IServiceLookupPort`), because the Biller Catalog has no database yet.
+- Audit (US-25, NFR-05) is partial: `PaymentAuditHandler` records every payment state change (who, when, what, why), but only to the application log. There is no audit table, and wallet operations (top-up, hold, settle, release, fee, commission) and admin actions have no audit record of their own.
 - Audit (US-25, NFR-05): every payment state change (`PaymentAuditHandler`) and every wallet money movement (hold, capture, fee, commission, release, top-up, in `WalletService`) writes an audit entry with who, when, what and why. Remaining gaps: entries go to the application log, not an audit table, and admin actions are not audited (there are no admin endpoints yet).
  
