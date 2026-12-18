@@ -7,9 +7,9 @@
 ## 1. Introduction and team roles (0.5 page, Yassin)
 - What PayLink is, in 3 to 4 sentences.
 - Roles in Phase 2 (they rotate between phases, and the brief asks us to name who led what):
-  - Requirements and product lead: [name]
-  - Quality and DevOps lead: [name]
-  - Architecture lead: [name]
+  - Requirements and product lead: Yassin Wael
+  - Quality and DevOps lead: Ahmed Yasser
+  - Architecture lead: Hesham Sherif
 - Repository link and the `final` tag.
 
 ## 2. Architecture overview (2 pages, Hesham)
@@ -42,8 +42,7 @@ Notifications (Observer pattern, hard case #5). Payment Processing publishes Pay
 
 Not finished (see section 10). Customer registration, verification level and account blocking (FR-1, FR-2, FR-21) were not built; the fraud ports and the customer phone lookup ship as stand-ins; the Biller Catalog has no database implementation; created_by and reason are not yet stored on ledger rows.
 
-Tests: [number] unit tests and [number] SQL Server integration tests for these modules; TDD evidence in the history of wallet hold, fee strategies and notification retry.
-
+Tests: 76 unit tests and 4 SQL Server integration tests for these modules (wallet 38, fees 16, notifications 17, reconciliation 5; integration: wallet persistence and concurrency); TDD evidence in the history of wallet hold, fee strategies and notification retry.
 ### 4.2 Payment Processing, Fraud checks (Hesham)
 [state machine, PayBill flow, fraud chain]
 ### 4.3 Biller Integration, mock billers, Reconciliation (A)
@@ -72,12 +71,12 @@ Observer. Payment Processing publishes PaymentStateChanged; InProcessEventPublis
 | 4 | Two payments at once, balance covers one | `WalletConcurrencyIntegrationTests.TwoHoldsAtTheSameMoment_OneSucceedsAndTheOtherGetsInsufficientFunds` | pass (SQL Server) |
 | 5 | SMS provider down | `PaymentNotificationHandlerTests.WhenTheSmsProviderIsDown_SmsEndsUndeliveredAndPushStillArrives`, `InProcessEventPublisherTests.Publish_WhenOneHandlerThrows_StillCallsTheOthersAndDoesNotThrow` | pass |
 | 6 | TopUpNet callback twice | [test name] | [pass] |
-| 7 | Settlement file lists a Failed payment | [test name] | [pass] |
+| 7 | Settlement file lists a Failed payment | `ReconcilerTests.Hard_case_7_failed_payment_that_the_biller_settled_is_flagged` | pass |
 | 8 | New biller | [test name] | [pass] |
 
 - Test totals and **coverage on domain logic** (from the CI coverage gate): [numbers]
 - **TDD evidence:** at least 3 features where the commit history shows test, then code, then cleanup:
-  [feature, commit hashes] (Yassin: wallet hold, fee strategies, notification retry)
+    Wallet hold: `7a0d3f9` → `d4ce637`, safety rules `a7e671c` → `157053c`; fee strategies: flat `b63ac61` → `6f0d150`, percentage-min `8d27e2b` → `812732f`, tiered internet `7733971` → `7aa3b34`; notification retry: `8cb2d25` → `42a7de5`; hard case #4: `e5325b1` → `6f866cb` (each pair is the failing test commit, then the commit that makes it pass).
 
 ## 7. Change request: ElectroCo API v2 (1 page, A)
 - What changed in the API (field names, piasters, signing).
