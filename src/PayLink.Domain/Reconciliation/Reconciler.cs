@@ -43,5 +43,6 @@ public static class Reconciler
             }
         }
 
-        return differences;    }
+        return differences;
+    }
 }
