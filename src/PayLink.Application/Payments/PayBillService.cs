@@ -29,7 +29,7 @@ public sealed class PayBillService(
     private readonly IFraudRule _fraudChain = fraudChain;
     private readonly IWalletService _wallets = wallets;
 
-    // Read only: used to check who owns the wallet. Money moves only through IWalletService (ADR-002).
+    // Read only: used to check who owns the paying wallet. Money moves only through IWalletService (ADR-002).
     private readonly IWalletRepository _walletRecords = walletRecords;
     private readonly IBillerAdapterFactory _billers = billers;
     private readonly IPaymentReferenceGenerator _references = references;
@@ -80,6 +80,20 @@ public sealed class PayBillService(
             }
 
             return Replay(winner);
+        }
+
+        // 4b. The paying wallet must belong to the customer (an agent is only the actor, FR-17).
+        //     Checked before the fraud chain so someone else's wallet id cannot trip this customer's limits.
+        var wallet = await _walletRecords.GetAsync(command.WalletId);
+        if (wallet is null)
+        {
+            return await RejectAsync(payment, HoldMessage(WalletOperationStatus.WalletNotFound), ct);
+        }
+
+        if (wallet.OwnerAccountId != command.CustomerUserId)
+        {
+            return await RejectAsync(
+                payment, "Your payment was rejected because this wallet does not belong to you.", ct);
         }
 
         // 5. Fraud chain (Chain of Responsibility).
