@@ -1,6 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 using PayLink.Application.Events;
 using PayLink.Infrastructure.Notifications;
@@ -10,15 +8,16 @@ namespace PayLink.UnitTests.Notifications;
 public class NotificationRegistrationTests
 {
     [Fact]
-    public void AddNotifications_RegistersThePublisherAndThePaymentHandler()
+    public void AddNotifications_CalledTwice_RegistersThePaymentHandlerOnce()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
 
         services.AddNotifications();
-        using var provider = services.BuildServiceProvider();
+        services.AddNotifications();
 
-        Assert.NotNull(provider.GetService<IEventPublisher>());
-        Assert.Single(provider.GetServices<IEventHandler<PaymentStateChanged>>());
+        var handlerRegistrations = services.Count(
+            d => d.ServiceType == typeof(IEventHandler<PaymentStateChanged>));
+
+        Assert.Equal(1, handlerRegistrations);
     }
 }

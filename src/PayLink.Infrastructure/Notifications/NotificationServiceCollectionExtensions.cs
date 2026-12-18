@@ -18,10 +18,13 @@ public static class NotificationServiceCollectionExtensions
         services.TryAddSingleton<PushAdapter>();
         services.TryAddSingleton<ICustomerContactPort, StandInCustomerContactPort>();
 
-        services.AddSingleton<IEventHandler<PaymentStateChanged>>(sp => new PaymentNotificationHandler(
-            new NotificationSender(sp.GetRequiredService<SmsAdapter>(), MaxRetries),
-            new NotificationSender(sp.GetRequiredService<PushAdapter>(), MaxRetries),
-            sp.GetRequiredService<ICustomerContactPort>()));
+        // TryAddEnumerable: calling AddNotifications twice must not register the handler twice
+        // (that would send every SMS and push message twice).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IEventHandler<PaymentStateChanged>, PaymentNotificationHandler>(
+            sp => new PaymentNotificationHandler(
+                new NotificationSender(sp.GetRequiredService<SmsAdapter>(), MaxRetries),
+                new NotificationSender(sp.GetRequiredService<PushAdapter>(), MaxRetries),
+                sp.GetRequiredService<ICustomerContactPort>())));
 
         services.TryAddSingleton<IEventPublisher, InProcessEventPublisher>();
 
