@@ -5,6 +5,8 @@ namespace PayLink.Application.Wallets;
 
 public class WalletService : IWalletService
 {
+    private const int MaxAttempts = 5;
+
     private readonly IWalletRepository _wallets;
 
     public WalletService(IWalletRepository wallets)
@@ -22,7 +24,20 @@ public class WalletService : IWalletService
         return new WalletBalance(wallet.WalletId, wallet.AvailableBalance, wallet.HeldBalance);
     }
 
-    public async Task<WalletOperationResult> HoldFundsAsync(HoldRequest request, CancellationToken ct = default)
+    // Each money operation retries when another request changed the same wallet first (hard case #4).
+    public Task<WalletOperationResult> HoldFundsAsync(HoldRequest request, CancellationToken ct = default) =>
+        WithRetryAsync(() => HoldOnceAsync(request, ct));
+
+    public Task<WalletOperationResult> SettleHoldAsync(SettleRequest request, CancellationToken ct = default) =>
+        WithRetryAsync(() => SettleOnceAsync(request, ct));
+
+    public Task<WalletOperationResult> ReleaseHoldAsync(ReleaseRequest request, CancellationToken ct = default) =>
+        WithRetryAsync(() => ReleaseOnceAsync(request, ct));
+
+    public Task<WalletOperationResult> CreditAsync(CreditRequest request, CancellationToken ct = default) =>
+        WithRetryAsync(() => CreditOnceAsync(request, ct));
+
+    private async Task<WalletOperationResult> HoldOnceAsync(HoldRequest request, CancellationToken ct)
     {
         if (request.Total <= Money.Zero)
             return Rejected(WalletOperationStatus.InvalidAmount);
@@ -45,8 +60,7 @@ public class WalletService : IWalletService
         return Succeeded(rows);
     }
 
-    // Temporary: each of these gets its own test cycle next.
-    public async Task<WalletOperationResult> SettleHoldAsync(SettleRequest request, CancellationToken ct = default)
+    private async Task<WalletOperationResult> SettleOnceAsync(SettleRequest request, CancellationToken ct)
     {
         // 1. Check the amounts
         if (request.Total <= Money.Zero || request.Fee.IsNegative || request.AgentCommission.IsNegative)
@@ -108,7 +122,7 @@ public class WalletService : IWalletService
         return Succeeded(rows);
     }
 
-    public async Task<WalletOperationResult> ReleaseHoldAsync(ReleaseRequest request, CancellationToken ct = default)
+    private async Task<WalletOperationResult> ReleaseOnceAsync(ReleaseRequest request, CancellationToken ct)
     {
         var wallet = await _wallets.GetAsync(request.WalletId);
 
@@ -130,7 +144,7 @@ public class WalletService : IWalletService
         return Succeeded(rows);
     }
 
-    public async Task<WalletOperationResult> CreditAsync(CreditRequest request, CancellationToken ct = default)
+    private async Task<WalletOperationResult> CreditOnceAsync(CreditRequest request, CancellationToken ct)
     {
         if (request.Amount <= Money.Zero)
             return Rejected(WalletOperationStatus.InvalidAmount);
@@ -149,15 +163,28 @@ public class WalletService : IWalletService
 
         return Succeeded(rows);
     }
-    private static bool HasEntry(Wallet wallet, LedgerEntryType type, string reference)
+
+    private static async Task<WalletOperationResult> WithRetryAsync(Func<Task<WalletOperationResult>> operation)
     {
-        return wallet.Entries.Any(e => e.EntryType == type && e.ReferenceId == reference);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await operation();
+            }
+            catch (WalletConcurrencyException) when (attempt < MaxAttempts)
+            {
+                // Another request changed the wallet first. The repository dropped our stale copy,
+                // so the next attempt loads fresh data and checks the balance again.
+            }
+        }
     }
 
     private static WalletOperationResult Rejected(WalletOperationStatus status)
     {
         return new WalletOperationResult(status, Array.Empty<long>());
     }
+
     private static WalletOperationResult Succeeded(IReadOnlyList<LedgerEntry> rows)
     {
         return new WalletOperationResult(WalletOperationStatus.Succeeded, rows.Select(r => r.EntryId).ToList());
