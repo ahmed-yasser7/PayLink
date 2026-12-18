@@ -83,7 +83,8 @@ public sealed class PayBillService(
             new FraudContext(command.CustomerUserId, command.ServiceId, command.BillAmount, payment.Total, now), ct);
         if (!check.Passed)
         {
-            throw new NotImplementedException("Rejected by a fraud rule: next red/green step (board task 6).");
+            // Initiated -> Rejected. Nothing was held. The support detail stays in the fraud result, not the message.
+            return await RejectAsync(payment, FraudMessage(check.Reason), ct);
         }
 
         // 6. Hold the total. The payment reference identifies the hold.
@@ -92,7 +93,8 @@ public sealed class PayBillService(
             new HoldRequest(command.WalletId, payment.Total, payment.Reference, actorUserId), ct);
         if (!hold.IsSuccess)
         {
-            throw new NotImplementedException("Hold refused (insufficient funds): next red/green step (board task 6).");
+            // Hard case 4: the wallet refused the hold, so the balance never goes negative.
+            return await RejectAsync(payment, HoldMessage(hold.Status), ct);
         }
 
         payment.ApproveAndHoldFunds(now);
@@ -127,10 +129,47 @@ public sealed class PayBillService(
                 await _payments.SaveChangesAsync(ct);
                 return Result(payment, ProcessingMessage(payment), isReplay: false);
 
+            case BillerPaymentStatus.Refused:
+                return await RefuseAndRefundAsync(command, payment, actorUserId, RefusalMessage(answer.Reason), ct);
+
+            case BillerPaymentStatus.Pending:
+                // TopUpNet: accepted, the final answer arrives by callback through IPaymentResolver.
+                // The payment stays SentToBiller and the money stays held.
+                return Result(payment, ProcessingMessage(payment), isReplay: false);
+
             default:
-                throw new NotImplementedException(
-                    $"Biller answer {answer.Status}: next red/green step (board task 6).");
+                throw new InvalidOperationException($"Unexpected biller answer {answer.Status}.");
         }
+    }
+
+    /// <summary>Initiated -> Rejected, saved, with the customer sentence as the history reason.</summary>
+    private async Task<PayBillResult> RejectAsync(Payment payment, string message, CancellationToken ct)
+    {
+        payment.Reject(message, _clock.GetUtcNow());
+        await _payments.SaveChangesAsync(ct);
+        return Result(payment, message, isReplay: false);
+    }
+
+    /// <summary>
+    /// Hard case 3: SentToBiller -> Failed, release the hold, then Failed -> Refunded.
+    /// Refunded is recorded ONLY after the wallet confirms the release; otherwise the payment stays Failed
+    /// (not final) so support or a retry can release it later.
+    /// </summary>
+    private async Task<PayBillResult> RefuseAndRefundAsync(
+        PayBillCommand command, Payment payment, long actorUserId, string message, CancellationToken ct)
+    {
+        payment.ApplyBillerRefusal(message, _clock.GetUtcNow());
+        await _payments.SaveChangesAsync(ct);
+
+        var release = await _wallets.ReleaseHoldAsync(
+            new ReleaseRequest(command.WalletId, payment.Reference, message, actorUserId), ct);
+        if (release.IsSuccess)
+        {
+            payment.MarkRefunded(_clock.GetUtcNow());
+            await _payments.SaveChangesAsync(ct);
+        }
+
+        return Result(payment, message, isReplay: false);
     }
 
     /// <summary>Hold becomes a final charge; full fee to PayLink, 40% commission to the agent if any.</summary>
@@ -169,9 +208,51 @@ public sealed class PayBillService(
     private static string MessageFor(Payment payment) => payment.Status switch
     {
         PaymentStatus.Completed => CompletedMessage(payment),
-        PaymentStatus.Rejected or PaymentStatus.Failed or PaymentStatus.Refunded =>
-            payment.History[^1].Reason ?? "Your payment could not be completed.",
+        PaymentStatus.Rejected or PaymentStatus.Failed or PaymentStatus.Refunded => FailureReason(payment),
         _ => ProcessingMessage(payment)
+    };
+
+    /// <summary>The sentence stored when the payment was Rejected or Failed (Refunded itself carries no reason).</summary>
+    private static string FailureReason(Payment payment) =>
+        payment.History
+            .LastOrDefault(h => h.To is PaymentStatus.Rejected or PaymentStatus.Failed)?.Reason
+        ?? "Your payment could not be completed.";
+
+    private static string FraudMessage(RejectionReason? reason) => reason switch
+    {
+        RejectionReason.AccountBlocked =>
+            "Your payment was rejected because your account is blocked. Please contact support.",
+        RejectionReason.ServiceInactive =>
+            "Your payment was rejected because this service is not available right now.",
+        RejectionReason.DailyLimitExceeded =>
+            "Your payment was rejected because it would exceed your daily limit.",
+        RejectionReason.VelocityExceeded =>
+            "Your payment was rejected because you made too many payments in a short time. Please try again in a few minutes.",
+        RejectionReason.BelowMinimumAmount =>
+            "Your payment was rejected because the amount is below the minimum allowed.",
+        RejectionReason.AboveMaximumAmount =>
+            "Your payment was rejected because the amount is above the maximum allowed.",
+        _ => "Your payment was rejected."
+    };
+
+    private static string HoldMessage(WalletOperationStatus status) => status switch
+    {
+        WalletOperationStatus.InsufficientFunds =>
+            "Your payment was rejected because of insufficient balance in your wallet.",
+        WalletOperationStatus.WalletNotFound =>
+            "Your payment was rejected because your wallet was not found.",
+        _ => "Your payment was rejected because your wallet could not reserve the amount."
+    };
+
+    private static string RefusalMessage(BillerRefusalReason? reason) => reason switch
+    {
+        BillerRefusalReason.AmountExceedsBill =>
+            "The biller refused the payment because the amount is more than the bill.",
+        BillerRefusalReason.InvalidAccount =>
+            "The biller refused the payment because the account number is not valid.",
+        BillerRefusalReason.BillAlreadyPaid =>
+            "The biller refused the payment because the bill is already paid.",
+        _ => "The biller refused the payment."
     };
 
     private static string CompletedMessage(Payment payment) =>
