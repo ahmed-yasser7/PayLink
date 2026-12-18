@@ -29,7 +29,7 @@ internal sealed class StandInAccountBlockPort : IAccountBlockPort
     }
 }
 
-/// <summary>TODO(C): replace with the Accounts implementation (customer_profile).</summary>
+/// <summary>Fallback only: AddAccounts registers AccountVerificationLevelPort (customer_profile), which replaces this.</summary>
 internal sealed class StandInVerificationLevelPort : IVerificationLevelPort
 {
     public Task<VerificationLevel> GetVerificationLevelAsync(long customerUserId, CancellationToken ct = default) =>
