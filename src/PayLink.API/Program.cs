@@ -1,9 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 
+using PayLink.API;
 using PayLink.API.Callbacks;
 using PayLink.Infrastructure;
 using PayLink.Infrastructure.Billers;
+using PayLink.Infrastructure.Fraud;
 using PayLink.Infrastructure.Notifications;
+using PayLink.Infrastructure.Payments;
 using PayLink.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,9 +17,12 @@ builder.Services.AddControllers();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
+builder.Services.AddPayLinkOptions(builder.Configuration);
 builder.Services.AddPersistence(builder.Configuration);
 builder.Services.AddNotifications();
 builder.Services.AddBillerAdapters(builder.Configuration);
+builder.Services.AddFraudChain();
+builder.Services.AddPaymentProcessing();
 var app = builder.Build();
 
 if (!app.Environment.IsEnvironment("Testing"))
