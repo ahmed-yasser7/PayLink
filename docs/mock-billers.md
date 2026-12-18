@@ -13,6 +13,13 @@ TopUpNet (async JSON)
 - later POST to callbackUrl {reference, status: success|failed, transactionId, reason}
 - GET  /topupnet/topups/{reference} -> {status: pending|success|failed}
 
+ElectoCo v2
+
+- GET /electroco/v2/customers/{meterNo}/bill returns {meterNo, amountPiasters, billId}, or 404 {code: "E2-404"}
+- POST /electroco/v2/transactions takes {idempotencyKey, meterNo, amountPiasters} and returns {idempotencyKey, state: SETTLED|DECLINED, txnId, code}
+- GET /electroco/v2/transactions/{key} returns the same shape, or 404
+- Every request carries X-Timestamp (unix seconds) and X-Signature. The signature is hex HMAC-SHA256 over METHOD\npath\ntimestamp\nbody. A bad signature gives 401 E2-401.
+
 ## Switches (PUT /admin/switches/{electroco|aquaco|topupnet}, JSON, any subset of fields)
 | Field | Values | Effect |
 |---|---|---|

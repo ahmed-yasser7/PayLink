@@ -27,15 +27,32 @@ public static class BillerServiceCollectionExtensions
         var topUpCallbackUrl = billers["TopUpNet:CallbackUrl"]
             ?? throw new InvalidOperationException("PayLink:Billers:TopUpNet:CallbackUrl is missing");
 
+        // NEW (v2): which ElectroCo API version to use. Defaults to v1 when not set.
+        var electroVersion = (billers["ElectroCo:ApiVersion"] ?? "v1").ToLowerInvariant();
+
         services.AddSingleton<IBillerAdapterFactory>(sp =>
             new BillerAdapterFactory(sp.GetServices<BillerAdapterRegistration>()
                 .ToDictionary(r => r.Code, r => r.Create(sp), StringComparer.OrdinalIgnoreCase)));
 
-        services.AddBillerAdapter("electroco", _ => new ElectroCoV1Adapter(new HttpClient { BaseAddress = new Uri(electroUrl) }, timeout));
+        // CHANGED: this replaces the old one-line electroco registration.
+        services.AddBillerAdapter("electroco", _ =>
+        {
+            var http = new HttpClient { BaseAddress = new Uri(electroUrl) };
+            IBillerAdapter adapter = electroVersion switch
+            {
+                "v1" => new ElectroCoV1Adapter(http, timeout),
+                "v2" => new ElectroCoV2Adapter(http, timeout, billers["ElectroCo:SigningSecret"]
+                    ?? throw new InvalidOperationException("PayLink:Billers:ElectroCo:SigningSecret is missing")),
+                _ => throw new InvalidOperationException($"Unknown ElectroCo ApiVersion '{electroVersion}'")
+            };
+            return adapter;
+        });
+
         services.AddBillerAdapter("aquaco", _ => new AquaCoAdapter(new HttpClient { BaseAddress = new Uri(aquaUrl) }, timeout));
         services.AddBillerAdapter("topupnet", _ => new TopUpNetAdapter(new HttpClient { BaseAddress = new Uri(topUpUrl) }, timeout, topUpCallbackUrl));
         return services;
     }
+
     /// <summary>Registers one biller. This is the only thing a new biller adds, besides its adapter class and config.</summary>
     public static IServiceCollection AddBillerAdapter(this IServiceCollection services, string code, Func<IServiceProvider, IBillerAdapter> create)
     {
