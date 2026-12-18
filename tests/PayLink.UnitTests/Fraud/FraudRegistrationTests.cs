@@ -2,8 +2,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 using PayLink.Application.Configuration;
+using PayLink.Application.Events;
 using PayLink.Application.Fraud;
 using PayLink.Infrastructure.Fraud;
+using PayLink.Infrastructure.Notifications;
 
 using Xunit;
 
@@ -45,5 +47,20 @@ public class FraudRegistrationTests
         FraudCheckResult result = await chain.CheckAsync(FraudTestData.Context(customerUserId: 1));
 
         Assert.Equal(RejectionReason.AccountBlocked, result.Reason);
+    }
+
+    [Fact]
+    public void WiredLikeProgram_ThePaymentNotificationHandlerIsRegisteredOnce()
+    {
+        // Program.cs calls AddNotifications() and AddFraudChain(). If AddFraudChain also registered
+        // notifications, every payment event would reach the handler twice: two SMS and two push messages.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IOptionsMonitor<PayLinkOptions>>(FraudTestData.Monitor(FraudTestData.BriefOptions()));
+        services.AddNotifications();
+        services.AddFraudChain();
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        Assert.Single(provider.GetServices<IEventHandler<PaymentStateChanged>>());
     }
 }
