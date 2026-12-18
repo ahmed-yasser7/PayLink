@@ -204,6 +204,8 @@ case 6 end-to-end test on SQL Server. TDD evidence: ElectroCo v1 `54bc57f` → `
 normalised to `+201XXXXXXXXX` and unique (409 on a duplicate). The fraud chain now reads the real
 verification level and Notifications the real phone number, instead of the stand-ins
 (`bf17972`; 25 unit and 5 SQL Server tests).
+### 4.3 Biller Integration, mock billers, Reconciliation (A)
+[adapters, timeouts and retries, callbacks, settlement]
 
 ## 5. Design pattern catalogue (2 pages, all; Yassin assembles)
 | Pattern | Problem it solves | Where | Note |
@@ -213,6 +215,7 @@ verification level and Notifications the real phone number, instead of the stand
 | State | Payment life cycle: only the transitions of section 2.5 are allowed | `src/PayLink.Domain/Payments/` | `docs/patterns/state.md` |
 | Chain of Responsibility | Fraud checks as a chain of rules (blocked account, service active, daily limit, velocity, amount range) | `src/PayLink.Application/Fraud/` | `docs/patterns/chain-of-responsibility.md` |
 | Adapter + Factory | One adapter per biller protocol (REST, SOAP-style XML, asynchronous callback) behind one interface | `src/PayLink.Application/Billers/`, `src/PayLink.Infrastructure/Billers/` | `docs/patterns/adapter.md`, `docs/patterns/factory.md` |
+| Adapter + Factory | One adapter per biller protocol (REST, SOAP-style XML, asynchronous callback) behind one interface | `src/PayLink.Application/Billers/`, `src/PayLink.Infrastructure/Billers/` | [A: note] |
 
 Strategy. Each fee rule is a small class behind IFeeCalculationStrategy, and PricingStrategyFactory picks one from the service type and any active promotion. A new rule is a new class plus one line in the factory. The main critique of the AI's version: it first delivered every rule in one large block; rebuilding it rule by rule, test first, produced code we understand and boundary tests for decisions the brief leaves open (rounding, the 200 EGP tier, promotion dates).
 
@@ -240,6 +243,7 @@ payment code (section 7). The main critique of the AI's answer: it mapped uncert
 already hold; we changed them to `TimedOut`, so the payment becomes Unknown. It also guessed APIs and
 configuration keys instead of reading them (`Money`, `GetValue` without its package), which the compiler
 caught.
+[A: one paragraph for Adapter + Factory.]
 ## 6. Hard cases and testing (2 pages, A collects, each owner fills their rows)
 | # | Hard case | Automated test | Result |
 |---|---|---|---|
@@ -414,4 +418,5 @@ So in almost two out of three cases, the first AI answer needed a correction bef
   rollback restores images but not the database schema; and the compose API runs in the Development
   environment so the OpenAPI page (`/scalar/v1`) is available for testing, which must be switched off for
   a real deployment.
+- [A: biller, reconciliation and deployment gaps]
  
