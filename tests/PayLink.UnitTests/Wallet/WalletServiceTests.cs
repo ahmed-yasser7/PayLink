@@ -1,3 +1,4 @@
+using PayLink.Application.Audit;
 using PayLink.Application.Wallets;
 using PayLink.Domain.Common;
 using PayLink.Domain.Wallets;
@@ -396,5 +397,37 @@ public class WalletServiceTests
             SaveCount++;
             return Task.CompletedTask;
         }
+    }
+    private sealed class RecordingAuditLog : IAuditLog
+    {
+        public List<AuditEntry> Entries { get; } = [];
+        public void Write(AuditEntry entry) => Entries.Add(entry);
+    }
+
+    [Fact]
+    public async Task Credit_TopUp_WritesAnAuditEntry()
+    {
+        await SeedWalletAsync(100m);
+        var audit = new RecordingAuditLog();
+        var service = new WalletService(_repository, audit);
+
+        await service.CreditAsync(TopUpOf(50m));
+
+        var entry = Assert.Single(audit.Entries);
+        Assert.Equal($"user:{ActorId}", entry.Actor);
+        Assert.Equal("TopUp", entry.Action);
+        Assert.Contains($"wallet:{TestWalletId}", entry.Subject);
+    }
+
+    [Fact]
+    public async Task Credit_ThatFails_WritesNoAuditEntry()
+    {
+        await SeedWalletAsync(100m);
+        var audit = new RecordingAuditLog();
+        var service = new WalletService(_repository, audit);
+
+        await service.CreditAsync(TopUpOf(0m));
+
+        Assert.Empty(audit.Entries);
     }
 }
