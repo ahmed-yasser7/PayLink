@@ -13,86 +13,17 @@
 - Repository link and the `final` tag.
 
 ## 2. Architecture overview (2 pages, Hesham)
-PayLink is a **hexagonal modular monolith**: one deployable ASP.NET Core application, split into modules,
-with the business rules in the centre and every outside system (database, billers, SMS, push) behind a
-port (an interface) with a replaceable adapter.
-
-```text
-            HTTP (controllers, callbacks)                       PayLink.API
-                         │
-   ┌─────────────────────▼──────────────────────────────┐
-   │  Application: use cases and ports                  │      PayLink.Application
-   │  PayBillService, BillInquiryService, fraud chain,  │
-   │  FeeCalculator, WalletService contract, events     │
-   │   ports: IPaymentRepository, IWalletService,       │
-   │          IBillerAdapter, IFraudRule, IEventPublisher│
-   └───────┬──────────────────────────────▲─────────────┘
-           │ uses                         │ implements
-   ┌───────▼────────────┐      ┌──────────┴──────────────────────┐
-   │ Domain             │      │ Infrastructure                   │  PayLink.Infrastructure
-   │ Payment + 8 states │      │ EF Core / SQL Server repositories│
-   │ Wallet, Money, fees│      │ ElectroCo, AquaCo, TopUpNet      │
-   │ (no dependencies)  │      │ adapters, SMS/push, publisher    │
-   └────────────────────┘      └──────────────────────────────────┘
-```
-
-Dependencies point inwards only: Domain depends on nothing, Application on Domain, and Infrastructure
-and API on Application. A test checks the layering (`NewBillerTests`).
-
-**Modules and data (ADR-003).** One SQL Server database, but every table has exactly one owning module
-that writes it; others call that module's interface. Payment Processing owns `payment` and
-`payment_status_history` and never touches wallet tables: it calls `IWalletService` to hold, settle and
-release money. Accounts and Wallet owns `wallet` and `ledger_entry`; Fees owns the fee rules; Biller
-Integration owns callbacks. One database keeps hold, capture, fee and commission in one transaction.
-
-**Communication (ADR-002).** The money path is synchronous: PayBill calls the fraud chain, the fee
-calculator, the wallet and the biller adapter through interfaces, in order, and gets an answer from each.
-Announcements are events: after a payment's state change is saved, a `PaymentStateChanged` event goes to
-Notifications (and later Audit and Reconciliation) through `IEventPublisher`. Only Payment Processing changes
-a payment's state; Reconciliation and biller callbacks ask it to, through `IPaymentResolver`. Today the
-publisher is in-process; moving Notifications and Reconciliation to a message broker replaces only the
-publisher's adapter, not the code that publishes.
-
-**Decisions (ADR-001 to ADR-003).**
-
-| ADR | Options compared | Choice | Trade-off accepted |
-|---|---|---|---|
-| 001 Architecture style | layered monolith, hexagonal modular monolith | hexagonal modular monolith, broker only for Notifications and Reconciliation | more interfaces and mapping code; the system scales as one unit |
-| 002 Communication | direct calls, interfaces + events, everything over a broker | synchronous interfaces for money, events after commit for announcements | events are eventually consistent |
-| 003 Data ownership | shared tables, one database with owned tables, database per service | one database, each table written by one module | one database is a shared point of failure and a scaling limit |
-
-The choice paid off in Phase 2: ElectroCo API v2 (section 7) and a new test biller (hard case 8) changed
-only Biller Integration and configuration, and every module was built and tested against fakes of the
-others before the real implementations existed.
+- Layered / hexagonal modular monolith: Domain, Application, Infrastructure, API. [one diagram]
+- The modules and who owns which data (ADR-003).
+- How modules communicate (ADR-002): direct interfaces inside the monolith, events for Notifications
+  and Reconciliation, and how that evolves to a message broker.
+- Short summary of ADR-001 to ADR-003 (options compared, choice, trade-off).
 
 ## 3. Quality analysis (1 page, Hesham)
-**Performance.** Target: 100 payments per second. *Not measured*; this is an estimate. A payment makes
-about 6 small database writes (create, three state saves, hold, settle) and one biller call. The biller
-call dominates: up to the 10-second timeout, but the request thread is not blocked while waiting (all I/O
-is `async`), so slow billers cost waiting time, not CPU. The risks are contention points, not average speed:
-(1) the **SYSTEM wallet** is updated by every settlement, so it is a hot row; conflicts are detected with a
-row version and retried, which keeps it correct but serialises settlements; (2) one customer's wallet is
-also serialised, which is intended (hard case 4). Tactics if the target is missed: shard the SYSTEM
-wallet into several income wallets, or post fee income asynchronously from the ledger.
-
-**Availability.** A biller outage stays inside that biller: each adapter has its own timeout
-(`LiveBillerTimeoutSeconds` = 10), and a timeout or 5xx becomes `TimedOut`, never an exception. The
-payment then waits in `Unknown` with the money held, instead of failing or refunding blindly (hard case 2);
-payments to other billers are unaffected. A failed notification never blocks a payment: handlers are
-called after the state is saved, each in isolation, with 3 delivery attempts (hard case 5). Duplicate
-requests and duplicate callbacks are absorbed by the idempotency key and by `AlreadyFinal` (hard cases 1
-and 6). Weak spot: one application instance and one database; the deployment has a health check and
-rollback (section 8) but no second instance.
-
-**Modifiability.** Each likely change has one place to go:
-
-| Change | Where it goes | Other code touched |
-|---|---|---|
-| new biller or biller API version | one adapter + one registration line + configuration | none (hard case 8, section 7) |
-| new fee rule | one strategy class + one line in the factory | none |
-| new fraud rule | one rule class + one `SetNext` line | none |
-| new payment state | one state class + one line in `StateFor` | only the states that may move to it |
-| change a limit, fee or timeout | `appsettings.json` | none (restart needed, see section 10) |
+- Performance: [measured or estimated payments per second; hot rows such as the SYSTEM wallet]
+- Availability: a biller outage does not stop payments to other billers; a failed notification never
+  blocks a payment.
+- Modifiability: adding a biller touches only Biller Integration and configuration (hard case #8).
 
 ## 4. Modules (3 pages, each owner about 1 page)
 4.1 Accounts and Wallet, Fees, Notifications (Yassin)
@@ -113,6 +44,7 @@ Not finished (see section 10). Customer registration (FR-1) was added at the end
 
 Tests: 76 unit tests and 4 SQL Server integration tests for these modules (wallet 38, fees 16, notifications 17, reconciliation 5; integration: wallet persistence and concurrency); TDD evidence in the history of wallet hold, fee strategies and notification retry.
 ### 4.2 Payment Processing, Fraud checks (Hesham)
+[state machine, PayBill flow, fraud chain]
 
 **State machine (State pattern).** A payment has the 8 states of section 2.5 of the brief. Each state is a
 class that allows only its own transitions; everything else is refused by the base class, so FR-11 holds by
@@ -212,6 +144,8 @@ verification level and Notifications the real phone number, instead of the stand
 |---|---|---|---|
 | Strategy | One fee rule per service type (flat, percentage with minimum, tiered, promotion) without an if/else chain | `src/PayLink.Domain/Fees/`, `src/PayLink.Application/Fees/` | `docs/patterns/strategy.md` |
 | Observer | Payment state changes reach notifications (and later audit, reconciliation) without the payment depending on them | `src/PayLink.Application/Notifications/`, `src/PayLink.Infrastructure/Messaging/` | `docs/patterns/observer.md` |
+| State | Payment life cycle: only the transitions of section 2.5 are allowed | `src/PayLink.Domain/Payments/` | [Hesham: note] |
+| Chain of Responsibility | Fraud checks as a chain of rules (blocked account, service active, amount range, daily limit, velocity) | `src/PayLink.Application/Fraud/` | [Hesham: note] |
 | State | Payment life cycle: only the transitions of section 2.5 are allowed | `src/PayLink.Domain/Payments/` | `docs/patterns/state.md` |
 | Chain of Responsibility | Fraud checks as a chain of rules (blocked account, service active, daily limit, velocity, amount range) | `src/PayLink.Application/Fraud/` | `docs/patterns/chain-of-responsibility.md` |
 | Adapter + Factory | One adapter per biller protocol (REST, SOAP-style XML, asynchronous callback) behind one interface | `src/PayLink.Application/Billers/`, `src/PayLink.Infrastructure/Billers/` | `docs/patterns/adapter.md`, `docs/patterns/factory.md` |
@@ -221,6 +155,7 @@ Strategy. Each fee rule is a small class behind IFeeCalculationStrategy, and Pri
 
 Observer. Payment Processing publishes PaymentStateChanged; InProcessEventPublisher calls each IEventHandler in isolation, so a failing consumer never blocks a payment (hard case #5). The main critique: the AI's first publisher swallowed errors silently and its first events carried a phone number; the final version logs every handler failure and the event carries only a user id.
 
+[Hesham: one paragraph each for State and Chain of Responsibility.] [A: one paragraph for Adapter + Factory.]
 State. Each of the 8 payment states is a class that overrides only the events section 2.5 allows from it;
 the base class refuses the rest, so an illegal transition cannot be written by accident. Final states answer
 `AlreadyFinal` instead of `InvalidTransition`, so a duplicate biller callback is ignored rather than treated
@@ -247,12 +182,12 @@ caught.
 ## 6. Hard cases and testing (2 pages, A collects, each owner fills their rows)
 | # | Hard case | Automated test | Result |
 |---|---|---|---|
-| 1 | Same payment sent twice | `PayBillIdempotencyTests.SameKeyTwice_CreatesOnePaymentHoldsOnceAndCallsTheBillerOnce`, `TwoIdenticalRequestsAtTheSameMoment_LoserReturnsTheWinnersResult...`, over HTTP: `PaymentsApiTests.HardCase1_SameIdempotencyKeyTwice_SecondReturns200WithTheSameResult_OneCharge` | pass |
-| 2 | ElectroCo takes 12 s | `ElectroCoV1AdapterTest.Pay_NoAnswerInTime_ReturnsTimedOut_NotException` (10 s timeout gives `TimedOut`), then `PayBillTimeoutTests.BillerTimesOut_PaymentBecomesUnknown` and `BillerTimesOut_MoneyStaysHeld_NothingSettledOrReleased` | pass |
-| 3 | AquaCo refuses | `PayBillBillerAnswerTests.HardCase3_AquaCoRefuses_PaymentEndsRefunded_AndTheHoldIsReleased`, `HardCase3_HistoryGoesThroughFailedBeforeRefunded` | pass |
+| 1 | Same payment sent twice | [test name] | [pass] |
+| 2 | ElectroCo takes 12 s | [test name] | [pass] |
+| 3 | AquaCo refuses | [test name] | [pass] |
 | 4 | Two payments at once, balance covers one | `WalletConcurrencyIntegrationTests.TwoHoldsAtTheSameMoment_OneSucceedsAndTheOtherGetsInsufficientFunds` | pass (SQL Server) |
 | 5 | SMS provider down | `PaymentNotificationHandlerTests.WhenTheSmsProviderIsDown_SmsEndsUndeliveredAndPushStillArrives`, `InProcessEventPublisherTests.Publish_WhenOneHandlerThrows_StillCallsTheOthersAndDoesNotThrow` | pass |
-| 6 | TopUpNet callback twice | `TopUpNetCallbackEndToEndTests.DuplicateSuccessCallback_CompletesStoredPaymentOnce`, `TopUpNetCallbackTests.Callback_DuplicateSuccess_CompletesOnce_LogsDuplicateWithReference_AndReturns200` | pass (SQL Server) |
+| 6 | TopUpNet callback twice | [test name] | [pass] |
 | 7 | Settlement file lists a Failed payment | `ReconcilerTests.Hard_case_7_failed_payment_that_the_biller_settled_is_flagged` | pass |
 | 8 | New biller | `NewBillerTests.New_biller_is_added_with_one_adapter_and_one_registration_only`, `NewBillerTests.Domain_and_Application_do_not_depend_on_Infrastructure`; the green commit `dca687d` changes one production file | pass |
 
@@ -390,6 +325,7 @@ So in almost two out of three cases, the first AI answer needed a correction bef
   are immediate, without a delay; the push recipient is a placeholder.
 - **Performance:** the SYSTEM wallet is updated by every settlement and will be a hot row under load;
   conflicts are retried, but this was not measured against the 100 payments per second target.
+- [Hesham: payment and fraud gaps]
 - **No login:** the payment API takes the customer id in the request body, because authentication was
   not built. Anyone who can reach the API could pay from a wallet if they know its id and owner.
 - **Payment events are not published yet:** Notifications and its tests are ready, but PayBill does not yet
