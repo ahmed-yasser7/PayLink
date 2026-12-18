@@ -14,6 +14,13 @@ public sealed class PaymentAuditHandler : IEventHandler<PaymentStateChanged>
 
     public Task HandleAsync(PaymentStateChanged e, CancellationToken ct = default)
     {
+        _auditLog.Write(new AuditEntry(
+            At: e.OccurredAt,
+            Actor: $"customer:{e.CustomerUserId}",
+            Action: $"{e.FromStatus} -> {e.ToStatus}",
+            Subject: e.PaymentReference,
+            Reason: e.FailureReason ?? "normal flow"));
+
         return Task.CompletedTask;
     }
 }
