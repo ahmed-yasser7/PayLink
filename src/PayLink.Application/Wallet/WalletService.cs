@@ -1,3 +1,4 @@
+using PayLink.Application.Audit;
 using PayLink.Domain.Common;
 using PayLink.Domain.Wallets;
 
@@ -8,10 +9,13 @@ public class WalletService : IWalletService
     private const int MaxAttempts = 5;
 
     private readonly IWalletRepository _wallets;
+    private readonly IAuditLog? _audit;
 
-    public WalletService(IWalletRepository wallets)
+    // The audit log is optional so tests that don't care about auditing stay unchanged.
+    public WalletService(IWalletRepository wallets, IAuditLog? audit = null)
     {
         _wallets = wallets;
+        _audit = audit;
     }
 
     public async Task<WalletBalance?> GetBalanceAsync(long walletId, CancellationToken ct = default)
@@ -25,17 +29,57 @@ public class WalletService : IWalletService
     }
 
     // Each money operation retries when another request changed the same wallet first (hard case #4).
-    public Task<WalletOperationResult> HoldFundsAsync(HoldRequest request, CancellationToken ct = default) =>
-        WithRetryAsync(() => HoldOnceAsync(request, ct));
+    // Each successful money movement also writes an audit entry (US-25, NFR-05).
+    public async Task<WalletOperationResult> HoldFundsAsync(HoldRequest request, CancellationToken ct = default)
+    {
+        var result = await WithRetryAsync(() => HoldOnceAsync(request, ct));
+        Audit(result, request.ActorUserId, "Hold", request.WalletId, request.PaymentReference,
+            $"Hold {request.Total} for payment");
+        return result;
+    }
 
-    public Task<WalletOperationResult> SettleHoldAsync(SettleRequest request, CancellationToken ct = default) =>
-        WithRetryAsync(() => SettleOnceAsync(request, ct));
+    public async Task<WalletOperationResult> SettleHoldAsync(SettleRequest request, CancellationToken ct = default)
+    {
+        var result = await WithRetryAsync(() => SettleOnceAsync(request, ct));
+        Audit(result, request.ActorUserId, "Capture", request.WalletId, request.PaymentReference,
+            $"Capture {request.Total} on biller confirmation");
 
-    public Task<WalletOperationResult> ReleaseHoldAsync(ReleaseRequest request, CancellationToken ct = default) =>
-        WithRetryAsync(() => ReleaseOnceAsync(request, ct));
+        if (!request.Fee.IsZero)
+            Audit(result, request.ActorUserId, "FeeIncome", request.WalletId, request.PaymentReference,
+                $"Fee {request.Fee} to the SYSTEM wallet");
 
-    public Task<WalletOperationResult> CreditAsync(CreditRequest request, CancellationToken ct = default) =>
-        WithRetryAsync(() => CreditOnceAsync(request, ct));
+        if (request.AgentWalletId is long agentWalletId && !request.AgentCommission.IsZero)
+            Audit(result, request.ActorUserId, "AgentCommission", agentWalletId, request.PaymentReference,
+                $"Commission {request.AgentCommission} from the SYSTEM wallet");
+
+        return result;
+    }
+
+    public async Task<WalletOperationResult> ReleaseHoldAsync(ReleaseRequest request, CancellationToken ct = default)
+    {
+        var result = await WithRetryAsync(() => ReleaseOnceAsync(request, ct));
+        Audit(result, request.ActorUserId, "Release", request.WalletId, request.PaymentReference, request.Reason);
+        return result;
+    }
+
+    public async Task<WalletOperationResult> CreditAsync(CreditRequest request, CancellationToken ct = default)
+    {
+        var result = await WithRetryAsync(() => CreditOnceAsync(request, ct));
+        Audit(result, request.ActorUserId, request.EntryType.ToString(), request.WalletId, request.Reference,
+            request.Reason);
+        return result;
+    }
+
+    // Writes one audit entry, but only when money actually moved (Succeeded, not AlreadyApplied).
+    private void Audit(WalletOperationResult result, long actorUserId, string action, long walletId,
+        string reference, string reason)
+    {
+        if (_audit is null || result.Status != WalletOperationStatus.Succeeded)
+            return;
+
+        var actor = actorUserId == 0 ? "system" : $"user:{actorUserId}";
+        _audit.Write(new AuditEntry(DateTimeOffset.UtcNow, actor, action, $"wallet:{walletId} ref:{reference}", reason));
+    }
 
     private async Task<WalletOperationResult> HoldOnceAsync(HoldRequest request, CancellationToken ct)
     {
