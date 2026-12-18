@@ -57,7 +57,8 @@
 | 2026-12-18 | Yassin | Code (app wiring) | Claude . Sonnet 5.5 | "Is AddNotifications() called?" | Its event publisher plan included registering AddNotifications(), but the line was never added | Fixed: a grep showed it was never called in Program.cs, so notifications were inactive in the app. Added the call |
 | 2026-12-18 | Yassin | Database | Claude . Sonnet 5.5 | "Generate the AddWallets migration" | Gave a dotnet ef command with Infrastructure as the startup project | Fixed: it failed (no EF Design package). Used PayLink.API as startup project, like the existing migrations |
 | 2026-12-18 | Yassin | Code (wallet) | Claude . Sonnet 5.5 | "Hard case #4" | Retry wrapper: on a concurrency conflict, reload and re-check, up to 5 attempts | Accepted: integration test with two simultaneous holds passes against SQL Server |
-
+| 2026-12-18 | Ahmed | Implementation and tests (hard case 6 and 8) | Claude (Sonnet 5.5) | Hard cased 6: It runs the real endpoint, resolver and SQL Server with no fakes. Hard case 8: a new biller must be added with only a new integration and configuration. Here are the AddBillerAdapters extension, BillerAdapterFactory, IBillerAdapter and appsettings. 
+No changes outside Infrastructure and tests. | Refactored the factory registration into `AddBillerAdapter(code, factory)`; wrote a test adding a fake NewCo biller plus an assembly-reference check for layering; gave the `git diff --stat` as evidence. | The generated code was accepted after it passed (371/371). |
 
 
 #####
